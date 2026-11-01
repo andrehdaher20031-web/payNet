@@ -19,6 +19,7 @@ const {
 
 const BALANCE_FIELDS =
   'destination name number operator amount noticeNumber amountDaen date isConfirmed status createdAt user';
+const MANUAL_PAYMENT_REVIEW_MESSAGE = 'جار التاكد من الدفعة بشكل يدوي الرجاء الانتظار';
 
 const invalidateBalanceCache = async () => {
   await cache.delByPrefix('balance:');
@@ -46,7 +47,7 @@ router.post('/haram', authMiddleware, async (req, res) => {
 
     if (!/^\d{1,30}$/.test(cleanNoticeNumber)) {
       return res.status(400).json({
-        message: 'رقم الإشعار مطلوب',
+        message: MANUAL_PAYMENT_REVIEW_MESSAGE,
       });
     }
 
@@ -54,7 +55,7 @@ router.post('/haram', authMiddleware, async (req, res) => {
 
     if (existingNotice) {
       return res.status(409).json({
-        message: 'رقم الإشعار مستخدم مسبقاً',
+        message: MANUAL_PAYMENT_REVIEW_MESSAGE,
       });
     }
 
@@ -65,7 +66,7 @@ router.post('/haram', authMiddleware, async (req, res) => {
 
     if (!user) {
       return res.status(404).json({
-        message: 'المستخدم غير موجود',
+        message: MANUAL_PAYMENT_REVIEW_MESSAGE,
       });
     }
 
@@ -84,7 +85,7 @@ router.post('/haram', authMiddleware, async (req, res) => {
     await balanceDoc.save();
     await invalidateBalanceCache();
 
-    if (!process.env.SHAMCASH_ACCOUNT_ADDRESS || !process.env.SHAMCASH_API_KEY) return res.status(202).json({ message: 'تم حفظ الطلب للمراجعة اليدوية' });
+    if (!process.env.SHAMCASH_ACCOUNT_ADDRESS || !process.env.SHAMCASH_API_KEY) return res.status(202).json({ message: MANUAL_PAYMENT_REVIEW_MESSAGE });
     const params = new URLSearchParams({ resource: 'shamcash', action: 'find_tx', tx: cleanNoticeNumber, account_address: process.env.SHAMCASH_ACCOUNT_ADDRESS, api_key: process.env.SHAMCASH_API_KEY });
     const response = await fetch('https://apisyria.com/api/v1?' + params, { signal: AbortSignal.timeout(20000) });
 
@@ -92,7 +93,7 @@ router.post('/haram', authMiddleware, async (req, res) => {
       console.log('API Error:', response.status);
 
       return res.status(500).json({
-        message: 'خطأ في التحقق من رقم الإشعار',
+        message: MANUAL_PAYMENT_REVIEW_MESSAGE,
       });
     }
 
@@ -100,7 +101,7 @@ router.post('/haram', authMiddleware, async (req, res) => {
 
     if (!autoConfirm?.data?.found) {
       return res.status(404).json({
-        message: 'خطأ في رقم الإشعار الرجاء التأكد منه',
+        message: MANUAL_PAYMENT_REVIEW_MESSAGE,
       });
     }
 
@@ -130,14 +131,14 @@ router.post('/haram', authMiddleware, async (req, res) => {
     }
 
     return res.status(200).json({
-      message: 'لم يتم اضافة الرصيد و جاري معالجة الطلب يدويًا',
+      message: MANUAL_PAYMENT_REVIEW_MESSAGE,
     });
   } catch (error) {
-    if (error.code === 11000) return res.status(409).json({ message: 'رقم الإشعار مستخدم مسبقًا' });
+    if (error.code === 11000) return res.status(409).json({ message: MANUAL_PAYMENT_REVIEW_MESSAGE });
     console.error('Deposit verification failed:', error.code || error.name);
 
     return res.status(error.status || 500).json({
-      message: 'خطأ في الخادم',
+      message: MANUAL_PAYMENT_REVIEW_MESSAGE,
     });
   }
 });
