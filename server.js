@@ -12,6 +12,9 @@ const proWaveRoutes = require('./routes/proWave');
 const alraghebRoutes = require('./routes/alraghebRoutes');
 const alesoRoutes = require('./routes/aleso');
 const {
+  startPaymentWorker,
+} = require("./workers/paymentWorker");
+const {
   startDirectTopUpStatusScheduler,
   startReconciliationScheduler,
 } = require('./controllers/proWave');
@@ -35,7 +38,6 @@ require('./services/socketSecurity.service').configureSocketSecurity(io);
 
 // إتاحة الـ io للوصول من أي مكان
 app.set('io', io); // مهم جداً
-
 // Middlewares
 app.use(cors());
 app.use(express.json());
@@ -94,6 +96,7 @@ mongoose.connection.on('disconnected', () => {
   console.warn('MongoDB disconnected');
 });
 
+
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled promise rejection:', reason);
 });
@@ -131,6 +134,9 @@ const startServer = async () => {
       startAlesoOrderStatusScheduler();
       require('./services/alraghebReconciliation.service').start();
       require('./services/userMonitoring.service').start();
+
+      startPaymentWorker(io);
+
     });
   } catch (err) {
     console.error('Failed to start server');

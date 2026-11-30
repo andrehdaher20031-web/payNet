@@ -8,7 +8,10 @@ const authMiddleware = require('../middleware/authMiddleware');
 const { cache } = require('../services/cache.service');
 const { recordPaymentStats } = require('../services/dailyStats.service');
 const { publishPendingPayments } = require('../services/pendingPaymentsEvents.service');
-
+const mongoose = require("mongoose");
+const {
+  getAutomationProvider,
+} = require("../config/automationProviders");
 const PAYMENT_FIELDS =
   'landline company speed email amount calculatedAmount paymentType status note extra createdAt updatedAt user';
 const PENDING_STATUSES = ['جاري التسديد', 'بدء التسديد'];
@@ -77,7 +80,6 @@ const invalidatePaymentCache = async () => {
 
 const emitPendingPayments = async (req) => {
   const io = req.app.get('io');
-  console.log(io);
   if (!io) return;
 
   const pendingPayments = await Payment.find(ADMIN_PENDING_PAYMENT_FILTER)
@@ -88,7 +90,11 @@ const emitPendingPayments = async (req) => {
   publishPendingPayments(io, pendingPayments);
 };
 
-router.post('/internet-full', authMiddleware, async (req, res) => {
+router.post("/internet-full", authMiddleware, async (req, res) => {
+  let session;
+
+  const paymentId = new mongoose.Types.ObjectId();
+
   try {
     const {
       landline,
@@ -96,82 +102,328 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
       speed,
       amount,
       email,
-      paymentType,
+      paymentType = "cash",
       calculatedAmount,
       extra: bodyExtra,
       ...extraFields
     } = req.body;
+
     const extra = normalizeExtra(bodyExtra, extraFields);
 
     const userId = req.user.id;
-    if (!landline || !company || !speed || !amount) {
-      return res.status(400).json({ message: 'البيانات غير مكتملة' });
+
+    // ==========================================
+    // 1. Validate payment data
+    // ==========================================
+
+    const paymentAmount = Number(amount);
+    const amountToDeduct = Number(calculatedAmount);
+
+    if (
+      !landline ||
+      !company ||
+      !speed ||
+      !["string", "number"].includes(typeof amount) ||
+      !["string", "number"].includes(typeof calculatedAmount) ||
+      !Number.isFinite(paymentAmount) ||
+      paymentAmount <= 0 ||
+      !Number.isFinite(amountToDeduct) ||
+      amountToDeduct <= 0 ||
+      !["cash", "credit"].includes(paymentType)
+    ) {
+      return res.status(400).json({
+        message: "البيانات غير مكتملة أو غير صحيحة",
+      });
     }
 
-    if (isLegacyProWaveDirectTopUpPayment({ landline, company, speed, extra })) {
+    // ==========================================
+    // 2. Protect ProWave direct top-up
+    // ==========================================
+
+    if (
+      isLegacyProWaveDirectTopUpPayment({
+        landline,
+        company,
+        speed,
+        extra,
+      })
+    ) {
       return res.status(400).json({
         message: PROWAVE_DIRECT_TOPUP_ONLY_MESSAGE,
       });
     }
 
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ message: 'المستخدم غير موجود' });
+    // ==========================================
+    // 3. Check automation availability
+    // ==========================================
+    const isPackage = String(speed || "").includes("GB");
+    const automation = isPackage
+      ? null
+      : getAutomationProvider(company);
+
+    const isAutomatic = Boolean(automation);
+
+    if (
+      isAutomatic &&
+      automation.provider === "inet" &&
+      !Number.isSafeInteger(paymentAmount)
+    ) {
+      return res.status(400).json({
+        message: "مبلغ تسديد INET غير صحيح",
+      });
     }
 
-    const isAdmin = email && email.includes('daheradmin');
-    const amountToDeduct = calculatedAmount;
-    if (!isAdmin) {
-      if (user.balance < amountToDeduct) {
-        return res.status(400).json({ message: 'الرصيد غير كافٍ' });
+    const createError = (statusCode, message) =>
+      Object.assign(new Error(message), {
+        statusCode,
+      });
+
+    let payment;
+    let debited;
+
+    // ==========================================
+    // 4. Start MongoDB transaction
+    // ==========================================
+
+    session = await mongoose.startSession();
+
+    await session.withTransaction(async () => {
+      // Get user
+
+      const user = await User.findById(userId)
+        .session(session);
+
+      if (!user) {
+        throw createError(
+          404,
+          "المستخدم غير موجود"
+        );
       }
+
+      // Check admin role
+
+      const isAdmin = user.role === "admin";
+
+      // ==========================================
+      // 5. Check user balance
+      // ==========================================
+
+      if (!isAdmin && user.balance < amountToDeduct) {
+        throw createError(
+          400,
+          "الرصيد غير كافٍ"
+        );
+      }
+
+      // ==========================================
+      // 6. Check duplicate payment
+      // ==========================================
+
+      const recentDuplicate = await Payment.findOne({
+        user: userId,
+        landline,
+        company,
+        speed,
+        amount: paymentAmount,
+        email,
+
+        createdAt: {
+          $gt: new Date(Date.now() - 60 * 1000),
+        },
+
+      }).session(session);
+
+      if (recentDuplicate) {
+        throw createError(
+          409,
+          "تم إرسال طلب مماثل خلال الدقيقة الماضية"
+        );
+      }
+
+      // ==========================================
+      // 7. Deduct balance
+      // ==========================================
+
+      debited = await User.findOneAndUpdate(
+        {
+          _id: userId,
+
+          ...(isAdmin
+            ? {}
+            : {
+              balance: {
+                $gte: amountToDeduct,
+              },
+            }),
+        },
+
+        {
+          $inc: {
+            balance: -amountToDeduct,
+          },
+        },
+
+        {
+          new: true,
+          session,
+        }
+      );
+
+      if (!debited) {
+        throw createError(
+          400,
+          "الرصيد غير كافٍ"
+        );
+      }
+
+      // ==========================================
+      // 8. Save payment
+      // ==========================================
+
+      payment = new Payment({
+        _id: paymentId,
+
+        user: userId,
+
+        landline,
+        company,
+        speed,
+        email,
+
+        amount: paymentAmount,
+
+        calculatedAmount: amountToDeduct,
+
+        paymentType,
+        extra,
+
+        // Main payment status
+
+        status: isAutomatic
+          ? "قيد التنفيذ"
+          : "جاري التسديد",
+
+        // Payment mode
+
+        paymentMode: isAutomatic
+          ? "automatic"
+          : "manual",
+
+        // Automation provider
+
+        automationProvider:
+          automation?.provider || null,
+
+        // Automation status
+
+        automationStatus: isAutomatic
+          ? "pending"
+          : "not_requested",
+
+        automationReason: null,
+      });
+
+      await payment.save({ session });
+    });
+
+    // ==========================================
+    // 9. Record payment statistics
+    // ==========================================
+
+    try {
+      await recordPaymentStats(payment, 1);
+    } catch (err) {
+      console.error(
+        "Payment statistics error:",
+        err.name
+      );
     }
-    // 💡 تحقق من التكرار: هل تم تنفيذ نفس الطلب خلال آخر دقيقة؟
-    const recentDuplicate = await Payment.findOne({
-      user: userId,
-      landline,
-      company,
-      speed,
-      amount,
-      email,
-      createdAt: { $gt: new Date(Date.now() - 60 * 1000) },
+
+    // ==========================================
+    // 10. Invalidate cache
+    // ==========================================
+
+    try {
+      await invalidatePaymentCache();
+    } catch (err) {
+      console.error(
+        "Payment cache error:",
+        err.name
+      );
+    }
+
+    // ==========================================
+    // 11. Emit Socket.io updates
+    // ==========================================
+
+    try {
+      await emitPendingPayments(req);
+    } catch (err) {
+      console.error(
+        "Payment socket error:",
+        err.name
+      );
+    }
+
+    // ==========================================
+    // 12. Payment logs
+    // ==========================================
+
+    console.log("Payment created:", {
+      id: payment._id.toString(),
+      company: payment.company,
+      amount: payment.amount,
+      calculatedAmount: payment.calculatedAmount,
+      status: payment.status,
+      paymentMode: payment.paymentMode,
+      automationStatus: payment.automationStatus,
     });
 
-    // خصم الرصيد
-    const debited = await User.findOneAndUpdate(
-      { _id: userId, ...(isAdmin ? {} : { balance: { $gte: amountToDeduct } }) },
-      { $inc: { balance: -amountToDeduct } }, { new: true }
-    );
-    if (!debited) return res.status(400).json({ message: 'الرصيد غير كافٍ' });
-    // تسجيل العملية
-    const payment = new Payment({
-      user: userId,
-      landline,
-      company,
-      speed,
-      amount,
-      paymentType,
-      email,
-      calculatedAmount,
-      status: 'جاري التسديد',
-      extra,
-    });
-    await payment.save();
-    await recordPaymentStats(payment, 1);
-    await invalidatePaymentCache();
+    // ==========================================
+    // 13. Return response
+    // ==========================================
 
-    console.log(payment);
+    return res.status(200).json({
+      message: "تمت العملية بنجاح",
 
-    await emitPendingPayments(req);
-
-    res.status(200).json({
-      message: 'تمت العملية بنجاح',
       newBalance: debited.balance,
+
       payment,
+
+      paymentMode: payment.paymentMode,
+
+      automationStatus: payment.automationStatus,
     });
+
   } catch (err) {
-    console.error('❌ خطأ أثناء تسديد الإنترنت:', err);
-    res.status(500).json({ message: 'حدث خطأ أثناء العملية' });
+    console.error("Internet payment error:", {
+      name: err.name,
+      message: err.message,
+      stack: err.stack,
+    });
+
+    if (
+      err.hasErrorLabel?.(
+        "UnknownTransactionCommitResult"
+      )
+    ) {
+      return res.status(503).json({
+        message:
+          "نتيجة تسجيل الطلب غير مؤكدة، يرجى مراجعة الطلب قبل إعادة المحاولة",
+        paymentId: paymentId.toString(),
+      });
+    }
+
+    return res.status(err.statusCode || 500).json({
+      message: err.statusCode
+        ? err.message
+        : "حدث خطأ أثناء العملية",
+    });
+
+  } finally {
+    if (session) {
+      await session.endSession();
+    }
   }
 });
 
