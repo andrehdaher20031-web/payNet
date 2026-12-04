@@ -3,6 +3,11 @@ const { randomUUID } = require("node:crypto");
 const Payment = require("../models/Payment");
 
 const {
+    getEnabledAutomationProviders,
+    getAccountingProviders,
+} = require("../config/automationProviders");
+
+const {
     sendAutomaticPayment,
 } = require("../services/automationService");
 
@@ -20,10 +25,11 @@ const {
 let started = false;
 
 // ==========================================
-// Update cache and Socket.io
+// 1. Update cache and Socket.io
 // ==========================================
 
 const notifyPayments = async (io) => {
+
     await cache.delByPrefix("payments:");
     await cache.delByPrefix("report:");
     await cache.delByPrefix("balance:");
@@ -64,42 +70,32 @@ const notifyPayments = async (io) => {
 };
 
 // ==========================================
-// Process company balance deduction
+// 2. Process company balance deduction
 // ==========================================
 
 const processNextCompanyBalance = async () => {
 
-    if (
-        process.env.COMPANY_BALANCE_ENABLED !== "true"
-    ) {
+    if (process.env.COMPANY_BALANCE_ENABLED !== "true") {
         return;
     }
 
-    const port = process.env.INET_COMPANY_PORT;
-
-    if (!process.env.COMPANY_API_URL || !port) {
+    if (!process.env.COMPANY_API_URL) {
         console.error(
-            "[Company Balance] Missing configuration"
+            "[Company Balance] Missing API URL"
         );
 
         return;
     }
 
-    const companyData = await getCompanyByName("اينت");
+    // Get configured accounting providers
 
-    const companyId = companyData.id;
+    const accountingProviders = getAccountingProviders();
 
-    if (
-        !process.env.COMPANY_API_URL ||
-        !companyId ||
-        !port
-    ) {
-        console.error(
-            "[Company Balance] Missing configuration"
-        );
+    const providerKeys = accountingProviders.map(
+        (config) => config.provider
+    );
 
-        return;
-    }
+    if (!providerKeys.length) return;
 
     // Atomically claim pending balance deduction
 
@@ -107,7 +103,11 @@ const processNextCompanyBalance = async () => {
         {
             status: "تم التسديد",
             paymentMode: "automatic",
-            automationProvider: "inet",
+
+            automationProvider: {
+                $in: providerKeys,
+            },
+
             automationStatus: "completed",
             companyBalanceStatus: "pending",
         },
@@ -128,28 +128,68 @@ const processNextCompanyBalance = async () => {
 
     const orderId = payment._id.toString();
 
+    let deductionRequested = false;
+
     console.log("[Company Balance] Processing:", {
         orderId,
-        company: payment.company,
+        provider: payment.automationProvider,
         amount: payment.amount,
     });
 
     try {
 
-        // Send balance deduction request
+        // ======================================
+        // Get provider configuration
+        // ======================================
+
+        const config = accountingProviders.find(
+            (item) =>
+                item.provider === payment.automationProvider
+        );
+
+        if (!config) {
+            throw new Error(
+                "Accounting provider not configured"
+            );
+        }
+
+        // ======================================
+        // Get company information
+        // ======================================
+
+        const companyData = await getCompanyByName(
+            config.accounting.companyName
+        );
+
+        if (!companyData?.id || !companyData?.name) {
+            throw new Error("Company not found");
+        }
+
+        // ======================================
+        // Decrease company balance
+        // ======================================
+
+        deductionRequested = true;
 
         const result = await decreaseCompanyBalance({
             orderId,
+
             amount: payment.amount,
+
             reason: "تسديد آلي - PayNet",
-            company: payment.name,
+
+            company: companyData.name,
+
             number: payment.landline,
+
             companyId: companyData.id,
-            port,
+
+            port: config.accounting.port,
         });
 
-        // Verify accounting API response
-        // Adjust according to the actual API response
+        // ======================================
+        // Verify deduction
+        // ======================================
 
         if (result?.success !== true) {
             throw new Error(
@@ -157,7 +197,9 @@ const processNextCompanyBalance = async () => {
             );
         }
 
+        // ======================================
         // Save successful deduction
+        // ======================================
 
         const saved = await Payment.updateOne(
             {
@@ -182,14 +224,16 @@ const processNextCompanyBalance = async () => {
             );
         }
 
-        console.log(
-            "[Company Balance] Completed:",
-            orderId
-        );
+        console.log("[Company Balance] Completed:", {
+            orderId,
+            provider: payment.automationProvider,
+            company: companyData.name,
+            amount: payment.amount,
+        });
 
     } catch (error) {
 
-        // Do not retry an unverified deduction automatically
+        // Never retry unverified financial deductions
 
         await Payment.updateOne(
             {
@@ -202,7 +246,9 @@ const processNextCompanyBalance = async () => {
                         "verification_required",
 
                     companyBalanceReason:
-                        "DEDUCTION_NOT_VERIFIED",
+                        deductionRequested
+                            ? "DEDUCTION_NOT_VERIFIED"
+                            : "ACCOUNTING_LOOKUP_FAILED",
                 },
             },
             {
@@ -212,26 +258,40 @@ const processNextCompanyBalance = async () => {
 
         console.error("[Company Balance] Failed:", {
             orderId,
+            provider: payment.automationProvider,
             errorName: error.name,
+            deductionRequested,
         });
     }
 };
 
 // ==========================================
-// Process one automatic payment
+// 3. Process one automatic payment
 // ==========================================
 
 const processNextPayment = async (io) => {
 
+    // Get all enabled automation providers
+
+    const enabledProviders =
+        getEnabledAutomationProviders();
+
+    if (!enabledProviders.length) return;
+
     const claimId = randomUUID();
 
-    // Atomically claim a pending payment
+    // Atomically claim pending payment
 
     const payment = await Payment.findOneAndUpdate(
         {
             paymentMode: "automatic",
-            automationProvider: "inet",
+
+            automationProvider: {
+                $in: enabledProviders,
+            },
+
             automationStatus: "pending",
+
             status: "قيد التنفيذ",
         },
         {
@@ -262,10 +322,17 @@ const processNextPayment = async (io) => {
 
     try {
 
+        // ======================================
+        // Send payment to Automation
+        // ======================================
+
         const result = await sendAutomaticPayment({
             orderId,
+
             provider: payment.automationProvider,
+
             phone: payment.landline,
+
             amount: payment.amount,
         });
 
@@ -277,17 +344,23 @@ const processNextPayment = async (io) => {
 
             update = {
                 status: "تم التسديد",
+
                 paymentMode: "automatic",
+
                 automationStatus: "completed",
+
                 automationReason: null,
 
                 receiptNumber: result.receiptNumber,
+
                 recordNumber: result.recordNumber,
 
                 automationCompletedAt: new Date(),
 
-                // Schedule company balance deduction
+                // Schedule accounting deduction
+
                 companyBalanceStatus: "pending",
+
                 companyBalanceReason: null,
             };
         }
@@ -300,8 +373,11 @@ const processNextPayment = async (io) => {
 
             update = {
                 status: "جاري التسديد",
+
                 paymentMode: "manual",
+
                 automationStatus: "manual_required",
+
                 automationReason: result.reason,
 
                 companyBalanceStatus: "not_requested",
@@ -316,7 +392,9 @@ const processNextPayment = async (io) => {
 
             update = {
                 status: "قيد التنفيذ",
+
                 paymentMode: "automatic",
+
                 automationStatus: "verification_required",
 
                 automationReason:
@@ -333,20 +411,25 @@ const processNextPayment = async (io) => {
 
         update = {
             status: "قيد التنفيذ",
+
             automationStatus: "verification_required",
+
             automationReason: "WORKER_ERROR",
         };
     }
 
     // ==========================================
-    // Save final payment result in MongoDB
+    // Save final result in MongoDB
     // ==========================================
 
     const updated = await Payment.findOneAndUpdate(
         {
             _id: payment._id,
+
             automationClaimId: claimId,
+
             automationStatus: "processing",
+
             status: "قيد التنفيذ",
         },
         {
@@ -354,6 +437,7 @@ const processNextPayment = async (io) => {
         },
         {
             new: true,
+
             runValidators: true,
         }
     );
@@ -376,11 +460,16 @@ const processNextPayment = async (io) => {
         reason: updated.automationReason,
     });
 
-    // Notify admin after saving payment result
+    // ==========================================
+    // Notify admin
+    // ==========================================
 
     try {
+
         await notifyPayments(io);
+
     } catch {
+
         console.error(
             "[Payment Worker] Notification failed"
         );
@@ -388,7 +477,7 @@ const processNextPayment = async (io) => {
 };
 
 // ==========================================
-// Start worker
+// 4. Start worker
 // ==========================================
 
 const startPaymentWorker = (io) => {
@@ -400,6 +489,7 @@ const startPaymentWorker = (io) => {
         process.env.AUTOMATION_WORKER_ENABLED !== "true"
     ) {
         console.log("[Payment Worker] Disabled");
+
         return;
     }
 
@@ -421,30 +511,35 @@ const startPaymentWorker = (io) => {
     console.log("[Payment Worker] Started");
 
     console.log(
-        "[Payment Worker] Listening for automatic payments"
+        "[Payment Worker] Enabled providers:",
+        getEnabledAutomationProviders()
     );
 
     const run = async () => {
 
         try {
 
-            // 1. Process automatic payment
+            // Process automatic payments
 
             try {
+
                 await processNextPayment(io);
 
             } catch (error) {
+
                 console.error("[Payment Worker] Error:", {
                     name: error.name,
                 });
             }
 
-            // 2. Process pending accounting deduction
+            // Process company balance deduction
 
             try {
+
                 await processNextCompanyBalance();
 
             } catch (error) {
+
                 console.error("[Company Balance] Error:", {
                     name: error.name,
                 });
@@ -453,7 +548,6 @@ const startPaymentWorker = (io) => {
         } finally {
 
             setTimeout(run, interval);
-
         }
     };
 
