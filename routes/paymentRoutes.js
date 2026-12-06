@@ -7,11 +7,11 @@ const saveNumber = require('../models/saveNumber'); // تأكد أنك استو�
 const authMiddleware = require('../middleware/authMiddleware');
 const { cache } = require('../services/cache.service');
 const { recordPaymentStats } = require('../services/dailyStats.service');
-const { publishPendingPayments } = require('../services/pendingPaymentsEvents.service');
-const mongoose = require("mongoose");
 const {
-  getAutomationProvider,
-} = require("../config/automationProviders");
+  publishPendingPayments,
+} = require('../services/pendingPaymentsEvents.service');
+const mongoose = require('mongoose');
+const { getAutomationProvider } = require('../config/automationProviders');
 const PAYMENT_FIELDS =
   'landline company speed email amount calculatedAmount paymentType status note extra createdAt updatedAt user';
 const PENDING_STATUSES = ['جاري التسديد', 'بدء التسديد'];
@@ -19,7 +19,10 @@ const ADMIN_PENDING_PAYMENT_FILTER = {
   status: { $in: PENDING_STATUSES },
   $nor: [
     { 'extra.provider': 'prowave', 'extra.operation_type': 'direct_topup' },
-    { 'extra.provider': 'prowave', 'extra.prowave_operation_type': 'direct_topup' },
+    {
+      'extra.provider': 'prowave',
+      'extra.prowave_operation_type': 'direct_topup',
+    },
   ],
 };
 const PROWAVE_DIRECT_TOPUP_ONLY_MESSAGE =
@@ -52,18 +55,28 @@ const getExtraSearchText = (extra) => {
     extra.itemGroup,
     extra.product,
     extra.productName,
-  ].filter(Boolean).join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
 };
 
-const isLegacyProWaveDirectTopUpPayment = ({ landline, company, speed, extra }) => {
+const isLegacyProWaveDirectTopUpPayment = ({
+  landline,
+  company,
+  speed,
+  extra,
+}) => {
   const normalizedText = normalizeServiceText(
-    [landline, company, speed, getExtraSearchText(extra)].filter(Boolean).join(' ')
+    [landline, company, speed, getExtraSearchText(extra)]
+      .filter(Boolean)
+      .join(' ')
   );
 
   if (!normalizedText) return false;
 
   const isFreeFire =
-    /\bfree\s*fire\b/.test(normalizedText) || /\bfreefire\b/.test(normalizedText);
+    /\bfree\s*fire\b/.test(normalizedText) ||
+    /\bfreefire\b/.test(normalizedText);
   const isPubg =
     /\bpubg\b/.test(normalizedText) &&
     !/\bpubg\s*(mobile\s*)?tr\b/.test(normalizedText) &&
@@ -90,7 +103,7 @@ const emitPendingPayments = async (req) => {
   publishPendingPayments(io, pendingPayments);
 };
 
-router.post("/internet-full", authMiddleware, async (req, res) => {
+router.post('/internet-full', authMiddleware, async (req, res) => {
   let session;
 
   const paymentId = new mongoose.Types.ObjectId();
@@ -102,7 +115,7 @@ router.post("/internet-full", authMiddleware, async (req, res) => {
       speed,
       amount,
       email,
-      paymentType = "cash",
+      paymentType = 'cash',
       calculatedAmount,
       extra: bodyExtra,
       ...extraFields
@@ -123,16 +136,16 @@ router.post("/internet-full", authMiddleware, async (req, res) => {
       !landline ||
       !company ||
       !speed ||
-      !["string", "number"].includes(typeof amount) ||
-      !["string", "number"].includes(typeof calculatedAmount) ||
+      !['string', 'number'].includes(typeof amount) ||
+      !['string', 'number'].includes(typeof calculatedAmount) ||
       !Number.isFinite(paymentAmount) ||
       paymentAmount <= 0 ||
       !Number.isFinite(amountToDeduct) ||
       amountToDeduct <= 0 ||
-      !["cash", "credit"].includes(paymentType)
+      !['cash', 'credit'].includes(paymentType)
     ) {
       return res.status(400).json({
-        message: "البيانات غير مكتملة أو غير صحيحة",
+        message: 'البيانات غير مكتملة أو غير صحيحة',
       });
     }
 
@@ -156,23 +169,18 @@ router.post("/internet-full", authMiddleware, async (req, res) => {
     // ==========================================
     // 3. Check automation availability
     // ==========================================
-    const isPackage = String(speed || "").includes("GB");
-    const automation = isPackage
-      ? null
-      : getAutomationProvider(company);
+    const isPackage = String(speed || '').includes('GB');
+    const automation = isPackage ? null : getAutomationProvider(company);
 
     const isAutomatic = Boolean(automation);
 
-// Validate automatic payment amount
+    // Validate automatic payment amount
 
-if (
-  isAutomatic &&
-  !Number.isSafeInteger(paymentAmount)
-) {
-  return res.status(400).json({
-    message: "مبلغ التسديد الآلي غير صحيح",
-  });
-}
+    if (isAutomatic && !Number.isSafeInteger(paymentAmount)) {
+      return res.status(400).json({
+        message: 'مبلغ التسديد الآلي غير صحيح',
+      });
+    }
 
     const createError = (statusCode, message) =>
       Object.assign(new Error(message), {
@@ -191,29 +199,22 @@ if (
     await session.withTransaction(async () => {
       // Get user
 
-      const user = await User.findById(userId)
-        .session(session);
+      const user = await User.findById(userId).session(session);
 
       if (!user) {
-        throw createError(
-          404,
-          "المستخدم غير موجود"
-        );
+        throw createError(404, 'المستخدم غير موجود');
       }
 
       // Check admin role
 
-      const isAdmin = user.role === "admin";
+      const isAdmin = user.role === 'admin';
 
       // ==========================================
       // 5. Check user balance
       // ==========================================
 
       if (!isAdmin && user.balance < amountToDeduct) {
-        throw createError(
-          400,
-          "الرصيد غير كافٍ"
-        );
+        throw createError(400, 'الرصيد غير كافٍ');
       }
 
       // ==========================================
@@ -231,14 +232,10 @@ if (
         createdAt: {
           $gt: new Date(Date.now() - 60 * 1000),
         },
-
       }).session(session);
 
       if (recentDuplicate) {
-        throw createError(
-          409,
-          "تم إرسال طلب مماثل خلال الدقيقة الماضية"
-        );
+        throw createError(409, 'تم إرسال طلب مماثل خلال الدقيقة الماضية');
       }
 
       // ==========================================
@@ -252,10 +249,10 @@ if (
           ...(isAdmin
             ? {}
             : {
-              balance: {
-                $gte: amountToDeduct,
-              },
-            }),
+                balance: {
+                  $gte: amountToDeduct,
+                },
+              }),
         },
 
         {
@@ -271,10 +268,7 @@ if (
       );
 
       if (!debited) {
-        throw createError(
-          400,
-          "الرصيد غير كافٍ"
-        );
+        throw createError(400, 'الرصيد غير كافٍ');
       }
 
       // ==========================================
@@ -300,26 +294,19 @@ if (
 
         // Main payment status
 
-        status: isAutomatic
-          ? "قيد التنفيذ"
-          : "جاري التسديد",
+        status: isAutomatic ? 'قيد التنفيذ' : 'جاري التسديد',
 
         // Payment mode
 
-        paymentMode: isAutomatic
-          ? "automatic"
-          : "manual",
+        paymentMode: isAutomatic ? 'automatic' : 'manual',
 
         // Automation provider
 
-        automationProvider:
-          automation?.provider || null,
+        automationProvider: automation?.provider || null,
 
         // Automation status
 
-        automationStatus: isAutomatic
-          ? "pending"
-          : "not_requested",
+        automationStatus: isAutomatic ? 'pending' : 'not_requested',
 
         automationReason: null,
       });
@@ -334,10 +321,7 @@ if (
     try {
       await recordPaymentStats(payment, 1);
     } catch (err) {
-      console.error(
-        "Payment statistics error:",
-        err.name
-      );
+      console.error('Payment statistics error:', err.name);
     }
 
     // ==========================================
@@ -347,10 +331,7 @@ if (
     try {
       await invalidatePaymentCache();
     } catch (err) {
-      console.error(
-        "Payment cache error:",
-        err.name
-      );
+      console.error('Payment cache error:', err.name);
     }
 
     // ==========================================
@@ -360,17 +341,14 @@ if (
     try {
       await emitPendingPayments(req);
     } catch (err) {
-      console.error(
-        "Payment socket error:",
-        err.name
-      );
+      console.error('Payment socket error:', err.name);
     }
 
     // ==========================================
     // 12. Payment logs
     // ==========================================
 
-    console.log("Payment created:", {
+    console.log('Payment created:', {
       id: payment._id.toString(),
       company: payment.company,
       amount: payment.amount,
@@ -385,7 +363,7 @@ if (
     // ==========================================
 
     return res.status(200).json({
-      message: "تمت العملية بنجاح",
+      message: 'تمت العملية بنجاح',
 
       newBalance: debited.balance,
 
@@ -395,32 +373,24 @@ if (
 
       automationStatus: payment.automationStatus,
     });
-
   } catch (err) {
-    console.error("Internet payment error:", {
+    console.error('Internet payment error:', {
       name: err.name,
       message: err.message,
       stack: err.stack,
     });
 
-    if (
-      err.hasErrorLabel?.(
-        "UnknownTransactionCommitResult"
-      )
-    ) {
+    if (err.hasErrorLabel?.('UnknownTransactionCommitResult')) {
       return res.status(503).json({
         message:
-          "نتيجة تسجيل الطلب غير مؤكدة، يرجى مراجعة الطلب قبل إعادة المحاولة",
+          'نتيجة تسجيل الطلب غير مؤكدة، يرجى مراجعة الطلب قبل إعادة المحاولة',
         paymentId: paymentId.toString(),
       });
     }
 
     return res.status(err.statusCode || 500).json({
-      message: err.statusCode
-        ? err.message
-        : "حدث خطأ أثناء العملية",
+      message: err.statusCode ? err.message : 'حدث خطأ أثناء العملية',
     });
-
   } finally {
     if (session) {
       await session.endSession();
@@ -447,7 +417,9 @@ router.post('/adminPayInternet', async (req, res) => {
       return res.status(400).json({ message: 'البيانات غير مكتملة' });
     }
 
-    if (isLegacyProWaveDirectTopUpPayment({ landline, company, speed, extra })) {
+    if (
+      isLegacyProWaveDirectTopUpPayment({ landline, company, speed, extra })
+    ) {
       return res.status(400).json({
         message: PROWAVE_DIRECT_TOPUP_ONLY_MESSAGE,
       });
@@ -594,9 +566,13 @@ router.post('/pay-selected', authMiddleware, async (req, res) => {
     // خصم الرصيد
     const debited = await User.findOneAndUpdate(
       { _id: userId, balance: { $gte: totalAmount } },
-      { $inc: { balance: -totalAmount } }, { new: true }
+      { $inc: { balance: -totalAmount } },
+      { new: true }
     );
-    if (!debited) return res.status(400).json({ message: 'الرصيد غير كافٍ لإتمام العملية' });
+    if (!debited)
+      return res
+        .status(400)
+        .json({ message: 'الرصيد غير كافٍ لإتمام العملية' });
 
     const created = await Payment.insertMany(docsToCreate, { ordered: false });
     await Promise.all(created.map((payment) => recordPaymentStats(payment, 1)));

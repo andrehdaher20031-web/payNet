@@ -61,6 +61,21 @@ test('financial boundaries, current permissions and socket privacy on an isolate
     assert.equal(forged.status, 403);
   });
 
+  await t.test('public route returns both in-progress payment statuses in newest-first order', async () => {
+    const first = await Payment.create({ user: owner._id, status: 'قيد التنفيذ', email: 'first@security.invalid' });
+    const second = await Payment.create({ user: other._id, status: 'قيد التنفيذ لدى Prowave', email: 'second@security.invalid' });
+    const excluded = await Payment.create({ user: owner._id, status: 'تم التسديد', email: 'excluded@security.invalid' });
+    await Payment.updateOne({ _id: first._id }, { $set: { createdAt: new Date('2026-01-01') } });
+    await Payment.updateOne({ _id: second._id }, { $set: { createdAt: new Date('2026-01-02') } });
+
+    const response = await request('/api/admin/in-progress', null);
+    assert.equal(response.status, 200);
+    const payments = await response.json();
+    assert.deepEqual(payments.map(payment => String(payment._id)), [String(second._id), String(first._id)]);
+    assert.deepEqual(payments.map(payment => payment.status), ['قيد التنفيذ', 'قيد التنفيذ']);
+    assert.equal(payments.some(payment => String(payment._id) === String(excluded._id)), false);
+  });
+
   await t.test('concurrent confirmation credits the stored owner and amount exactly once', async () => {
     const deposit = await Balance.create({ user: owner._id, name: other.email, amount: 10.25 });
     const results = await Promise.all(Array.from({ length: 5 }, () => confirmPaymentService({ id: String(deposit._id), amount: 10.25, actorId: admin._id })));
