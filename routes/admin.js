@@ -39,7 +39,13 @@ const BALANCE_FIELDS =
 const USER_FIELDS = 'name email number role balance card';
 const PENDING_STATUSES = ['جاري التسديد', 'بدء التسديد'];
 const CUSTOMER_PATHS = new Set(['/user/confirmed', '/user/pending', '/astalam']);
-router.use(authMiddleware, (req, res, next) => CUSTOMER_PATHS.has(req.path) ? next() : requireAdmin(req, res, next));
+router.use((req, res, next) => {
+  if (req.method === 'GET' && req.path === '/in-progress') return next();
+  return authMiddleware(req, res, (error) => {
+    if (error) return next(error);
+    return CUSTOMER_PATHS.has(req.path) ? next() : requireAdmin(req, res, next);
+  });
+});
 const FINAL_STATUSES = ['تم التسديد', 'غير مسددة'];
 const PROVIDER_MANAGED_PENDING_EXCLUSIONS = [{ 'extra.provider': { $in: ['prowave', 'alragheb', 'aleso'] } }];
 const ADMIN_PENDING_PAYMENT_FILTER = {
@@ -167,6 +173,22 @@ router.get('/pending', authMiddleware, async (req, res) => {
     .lean();
 
   res.json(sanitizePaymentsStatusForResponse(payments));
+});
+
+router.get('/in-progress', async (req, res) => {
+  try {
+    const payments = await InternetPayment.find({
+      status: { $in: ['قيد التنفيذ', 'قيد التنفيذ لدى Prowave'] },
+    })
+      .select(PAYMENT_FIELDS)
+      .sort({ createdAt: -1 })
+      .lean();
+
+    res.json(sanitizePaymentsStatusForResponse(payments));
+  } catch (error) {
+    console.error('Failed to fetch in-progress payments:', error);
+    res.status(500).json({ message: 'حدث خطأ في الخادم' });
+  }
 });
 
 router.patch('/confirm/:id', async (req, res) => {
