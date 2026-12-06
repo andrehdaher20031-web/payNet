@@ -77,6 +77,25 @@ bitakat: {
             port: process.env.SCSNET_COMPANY_PORT,
         },
     },
+    view: {
+    enabled: process.env.VIEW_ENABLED === "true",
+
+    provider: "view",
+
+    aliases: [
+        "view",
+        "فيو",
+    ],
+
+    accounting: {
+        enabled:
+            process.env.VIEW_ACCOUNTING_ENABLED === "true",
+
+        companyName: "فيو",
+
+        port: process.env.VIEW_COMPANY_PORT,
+    },
+},
 };
 
 // ==========================================

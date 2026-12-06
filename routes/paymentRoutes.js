@@ -163,16 +163,16 @@ router.post("/internet-full", authMiddleware, async (req, res) => {
 
     const isAutomatic = Boolean(automation);
 
-// Validate automatic payment amount
+    // Validate automatic payment amount
 
-if (
-  isAutomatic &&
-  !Number.isSafeInteger(paymentAmount)
-) {
-  return res.status(400).json({
-    message: "مبلغ التسديد الآلي غير صحيح",
-  });
-}
+    if (
+      isAutomatic &&
+      !Number.isSafeInteger(paymentAmount)
+    ) {
+      return res.status(400).json({
+        message: "مبلغ التسديد الآلي غير صحيح",
+      });
+    }
 
     const createError = (statusCode, message) =>
       Object.assign(new Error(message), {

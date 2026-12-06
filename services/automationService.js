@@ -11,6 +11,8 @@ const safeManualReasons = new Set([
     "FAILED_AT_LOGIN",
     "FAILED_AT_SEARCH",
     "FAILED_AT_PREPARATION",
+    "AMOUNT_EXCEEDS_AUTO_LIMIT",
+    "INSUFFICIENT_PROVIDER_BALANCE",
 ]);
 
 // ==========================================
