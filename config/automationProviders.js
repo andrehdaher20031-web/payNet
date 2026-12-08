@@ -96,6 +96,17 @@ bitakat: {
         port: process.env.VIEW_COMPANY_PORT,
     },
 },
+    sawa: {
+        enabled: process.env.SAWA_ENABLED === "true",
+        provider: "sawa",
+        aliases: ["sawa", "سوا"],
+        accounting: {
+            enabled: process.env.SAWA_ACCOUNTING_ENABLED === "true",
+            companyName: "سوا",
+            port: process.env.SAWA_COMPANY_PORT,
+        },
+    },
+
 };
 
 // ==========================================

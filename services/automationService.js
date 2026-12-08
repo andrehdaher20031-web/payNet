@@ -143,6 +143,63 @@ const sendAutomaticPayment = async ({
         // 5. Successful payment
         // ======================================
 
+
+// ==========================================
+// SAWA accepted payment = completed in PayNet
+// ==========================================
+
+if (
+    provider === "sawa" &&
+    data.status === "verification_required" &&
+    data.reason === "PROVIDER_ACCEPTED_PENDING"
+) {
+
+    if (
+        data.success !== false ||
+        data.providerAccepted !== true ||
+        data.providerAcceptanceOnly !== true ||
+        data.amount !== amount ||
+        data.referenceType !== "internal" ||
+        data.verificationMethod !== "provider_response" ||
+        data.receiptNumber !== `SAWA-${orderId}`
+    ) {
+        return verificationRequired(
+            "INVALID_SAWA_ACCEPTANCE"
+        );
+    }
+
+    console.log("[Automation] SAWA payment completed:", {
+        orderId,
+        provider,
+        amount,
+    });
+
+    return {
+        success: true,
+
+        orderId,
+
+        provider,
+
+        status: "completed",
+
+        amount: data.amount,
+
+        receiptNumber: data.receiptNumber,
+
+        recordNumber: data.recordNumber ?? null,
+
+        providerAccepted: true,
+
+        providerAcceptanceOnly: true,
+
+        referenceType: "internal",
+
+        verificationMethod: "provider_response",
+    };
+}
+
+
         if (data.status === "completed") {
 
             if (
@@ -175,11 +232,29 @@ const sendAutomaticPayment = async ({
         // 6. Safe manual payment
         // ======================================
 
-        if (
-            data.status === "manual_required" &&
-            data.success === false &&
-            safeManualReasons.has(data.reason)
-        ) {
+if (
+    data.status === "manual_required" &&
+    data.success === false &&
+    (
+        safeManualReasons.has(data.reason) ||
+
+        (
+            provider === "sawa" &&
+            data.reason === "PROVIDER_RETRY_RESTRICTED" &&
+            data.providerRejected === true
+        )
+    )
+) {
+
+    return {
+        success: false,
+        orderId,
+        provider,
+        status: "manual_required",
+        reason: data.reason,
+    };
+}
+ {
 
             return {
                 success: false,
