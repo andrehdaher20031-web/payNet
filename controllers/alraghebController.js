@@ -117,3 +117,76 @@ exports.configHistory = purchaseHandler(async (req) => {
   if (!id) throw provider.alraghebError('INVALID_PRODUCT', 'معرّف المنتج غير صالح', 400);
   return { data: await require('../models/AlraghebConfigAudit').find({ productId: id }).sort({ createdAt: -1 }).limit(20).lean() };
 });
+
+const gameName = (snapshot, categoryId) => {
+  let category = snapshot.categories.find((item) => item.id === categoryId);
+  while (category && category.parent_id !== catalog.GAMES_ROOT_ID && category.parent_id !== 0) {
+    category = snapshot.categories.find((item) => item.id === category.parent_id);
+  }
+  return category?.name || '';
+};
+const customerGameSnapshot = async () => {
+  const snapshot = await catalog.gameCatalog.getCatalog({ background: true });
+  const Config = require('../models/AlraghebProductConfig');
+  const configs = await Config.find({ purchaseEnabled: true,
+    productId: { $in: snapshot.products.filter((item) => item.available).map((item) => item.id) } }).lean();
+  const byId = new Map(configs.map((item) => [item.productId, item]));
+  return { ...snapshot, products: snapshot.products.filter((item) => item.available &&
+    byId.get(item.id)?.contractHash === pricing.contractHash(item)) };
+};
+const gameProducts = async (snapshot, result, admin = false) => {
+  const list = Array.isArray(result.data) ? result.data : result.data.products;
+  const ids = new Set(list.map((item) => item.id));
+  const decorated = await orders.decorateProducts(snapshot.products.filter((item) => ids.has(item.id)), admin, snapshot.stale, snapshot.categories);
+  const values = list.map((item) => {
+    const product = decorated.find((entry) => entry.id === item.id);
+    return { ...product, game: gameName(snapshot, product.category_id), service_type: 'games' };
+  });
+  if (Array.isArray(result.data)) result.data = values;
+  else result.data.products = values;
+  result.meta.purchase_enabled = pricing.enabled() && pricing.moneyReady() && (await operations.getSettings('alragheb')).purchaseEnabled;
+  result.meta.currency = 'SYP';
+  result.meta.rounding_policy = pricing.ROUNDING_POLICY;
+  return result;
+};
+
+exports.getGameProducts = handler(async (req) => {
+  const query = { ...req.query, available: 'true' };
+  catalog.parseQuery(query);
+  const snapshot = await customerGameSnapshot();
+  return gameProducts(snapshot, catalog.selectProducts(snapshot, query));
+});
+exports.getGameContent = handler(async (req) => {
+  const id = catalog.integer(req.params.categoryId);
+  if (!id) throw provider.alraghebError('INVALID_CATEGORY', 'معرّف التصنيف غير صالح', 400);
+  const query = { ...req.query, available: 'true' };
+  catalog.parseQuery(query);
+  const snapshot = await customerGameSnapshot();
+  return gameProducts(snapshot, catalog.selectContent(snapshot, id, query));
+});
+exports.getGameProduct = handler(async (req) => {
+  const id = catalog.integer(req.params.productId);
+  if (!id) throw provider.alraghebError('INVALID_PRODUCT', 'معرّف المنتج غير صالح', 400);
+  const snapshot = await customerGameSnapshot();
+  const product = snapshot.products.find((item) => item.id === id && item.available);
+  if (!product) throw provider.alraghebError('PRODUCT_NOT_FOUND', 'منتج اللعبة غير متاح', 404);
+  const [value] = await orders.decorateProducts([product], false, snapshot.stale);
+  return { data: { ...value, game: gameName(snapshot, product.category_id), service_type: 'games' },
+    meta: { synced_at: snapshot.synced_at, stale: Boolean(snapshot.stale), refreshing: Boolean(snapshot.refreshing) } };
+});
+exports.gameQuote = purchaseHandler(async (req) => ({ data: await orders.createQuote(req.user.id, req.body || {}, 'games') }));
+exports.gameOrder = purchaseHandler(async (req) => ({ data: await orders.submit(req.user.id, req.body || {}, 'games') }));
+exports.gameOrderList = purchaseHandler((req) => orders.listOrders(req.user.id, req.query, false, 'games'));
+exports.gameOrderDetail = purchaseHandler(async (req) => ({ data: await orders.getOrder(req.user.id, req.params.id, false, 'games') }));
+exports.getAdminGameProducts = handler(async (req) => {
+  catalog.parseQuery(req.query);
+  const snapshot = await catalog.gameCatalog.getCatalog({ background: true });
+  const result = catalog.selectProducts(snapshot, req.query, { admin: true });
+  result.meta.categories = snapshot.categories.map((category) => catalog.categorySummary(snapshot, category));
+  return gameProducts(snapshot, result, true);
+});
+exports.saveGameConfig = purchaseHandler(async (req) => ({ data: await orders.saveConfig(req.user.id, req.params.productId, req.body || {}, 'games') }));
+exports.refreshGameCatalog = handler(async () => {
+  const snapshot = await catalog.gameCatalog.getCatalog({ force: true });
+  return { data: { total: snapshot.products.length, synced_at: snapshot.synced_at } };
+});

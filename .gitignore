@@ -3,6 +3,7 @@
 AppData/
 node_modules/
 *.log
+/backups/
 
 # Environment
 .env

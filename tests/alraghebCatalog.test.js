@@ -40,6 +40,26 @@ test('imports every descendant, de-duplicates concurrent refreshes and uses the 
   assert.equal(setup.service.getStatus().state, 'ready');
 });
 
+test('game and chat catalogs keep separate roots and cache entries', async () => {
+  const stored = new Map();
+  const storage = {
+    get: async (key) => stored.get(key),
+    set: async (key, value) => stored.set(key, value),
+  };
+  const client = { getContent: async (id) => id === 2
+    ? { categories: [{ id: 30, name: 'PUBG', parent_id: 2 }], products: [] }
+    : id === 30
+      ? { categories: [], products: [product(63, 30)] }
+      : { categories: [], products: [product(57, 1)] } };
+  const chat = createCatalogService({ client, storage, cacheKey: 'chat' });
+  const games = createCatalogService({ client, storage, rootId: 2, rootName: 'Games', cacheKey: 'games' });
+  const [chatSnapshot, gameSnapshot] = await Promise.all([chat.getCatalog(), games.getCatalog()]);
+  assert.deepEqual(chatSnapshot.products.map((item) => item.id), [57]);
+  assert.deepEqual(gameSnapshot.products.map((item) => item.id), [63]);
+  assert.deepEqual([...stored.keys()].sort(), ['chat', 'games']);
+  assert.deepEqual(selectContent(gameSnapshot, 2, { scope: 'all' }).data.breadcrumbs.map((item) => item.id), [2]);
+});
+
 test('loads prices once and traverses every nested category through lightweight indexes', async () => {
   const calls = [];
   const content = {

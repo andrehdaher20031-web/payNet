@@ -74,6 +74,8 @@ function normalizeTransaction(provider, row, detail = false) {
     payment_id: row.payment ? String(row.payment) : null,
     user_id: String(user?._id || row.user || ''), user_email: user?.email || row.userEmail || '', customer: user?.name || '',
     product_id: row.productId ?? row.itemCode, product_name: row.productName || row.itemName || row.itemTitle || '',
+    service_type: provider === 'alragheb' ? row.serviceType || 'chat' : row.operationType || null,
+    game: row.gameName || row.game || null,
     qty: row.qty, provider_ref: row.providerOrderId || row.prowaveInvoice || row.prowaveRequestName || null,
     order_uuid: row.orderUuid || null, status: row.status, phase: row.phase || row.stage || null,
     provider_status: row.providerStatus || row.rechargeStatus || null,

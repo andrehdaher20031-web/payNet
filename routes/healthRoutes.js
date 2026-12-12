@@ -2,7 +2,8 @@ const express = require('express');
 const mongoose = require('mongoose');
 const catalog = require('../services/alraghebCatalog.service');
 
-function createHealthRouter({ databaseState = () => mongoose.connection.readyState, environment = process.env, catalogStatus = () => catalog.getStatus() } = {}) {
+function createHealthRouter({ databaseState = () => mongoose.connection.readyState, environment = process.env,
+  catalogStatus = () => catalog.getStatus(), gamesCatalogStatus = () => catalog.gameCatalog.getStatus() } = {}) {
   const router = express.Router();
   router.get('/', (_req, res) => {
     const databaseReady = databaseState() === 1;
@@ -14,7 +15,9 @@ function createHealthRouter({ databaseState = () => mongoose.connection.readySta
       status: databaseReady ? 'ok' : 'unavailable', revision,
       checks: { database: databaseReady ? 'connected' : 'unavailable',
         chatCatalog: { configuration: !catalogEnabled ? 'disabled' : configured ? 'configured' : 'not_configured', ...catalogStatus() },
-        chatPurchasing: { environmentEnabled: environment.ALRAGHEB_PURCHASE_ENABLED === 'true', roundingReady: environment.ALRAGHEB_ROUNDING_POLICY === 'syp_2dp' } },
+        gamesCatalog: { configuration: !catalogEnabled ? 'disabled' : configured ? 'configured' : 'not_configured', ...gamesCatalogStatus() },
+        chatPurchasing: { environmentEnabled: environment.ALRAGHEB_PURCHASE_ENABLED === 'true', roundingReady: environment.ALRAGHEB_ROUNDING_POLICY === 'syp_2dp' },
+        gamesPurchasing: { environmentEnabled: environment.ALRAGHEB_PURCHASE_ENABLED === 'true', roundingReady: environment.ALRAGHEB_ROUNDING_POLICY === 'syp_2dp' } },
     });
   });
   return router;

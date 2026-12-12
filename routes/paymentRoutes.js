@@ -12,6 +12,7 @@ const {
 } = require('../services/pendingPaymentsEvents.service');
 const mongoose = require('mongoose');
 const { getAutomationProvider } = require('../config/automationProviders');
+const { isGameItem } = require('../services/gameProductClassification.service');
 const PAYMENT_FIELDS =
   'landline company speed email amount calculatedAmount paymentType status note extra createdAt updatedAt user';
 const PENDING_STATUSES = ['جاري التسديد', 'بدء التسديد'];
@@ -26,7 +27,7 @@ const ADMIN_PENDING_PAYMENT_FILTER = {
   ],
 };
 const PROWAVE_DIRECT_TOPUP_ONLY_MESSAGE =
-  'طلبات PUBG و Free Fire يجب أن ترسل عبر مسار الشحن المباشر فقط';
+  'طلبات شحن الألعاب يجب أن ترسل عبر مسار الراغب للألعاب فقط';
 
 const normalizeExtra = (bodyExtra, extraFields = {}) => {
   if (bodyExtra && typeof bodyExtra === 'object' && !Array.isArray(bodyExtra)) {
@@ -74,15 +75,7 @@ const isLegacyProWaveDirectTopUpPayment = ({
 
   if (!normalizedText) return false;
 
-  const isFreeFire =
-    /\bfree\s*fire\b/.test(normalizedText) ||
-    /\bfreefire\b/.test(normalizedText);
-  const isPubg =
-    /\bpubg\b/.test(normalizedText) &&
-    !/\bpubg\s*(mobile\s*)?tr\b/.test(normalizedText) &&
-    !/\bpubgtr\b/.test(normalizedText);
-
-  return isPubg || isFreeFire;
+  return isGameItem({ name: normalizedText });
 };
 
 const invalidatePaymentCache = async () => {

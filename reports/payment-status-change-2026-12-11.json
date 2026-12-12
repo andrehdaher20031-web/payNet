@@ -1,0 +1,27 @@
+{
+  "changedAt": "2026-12-11T17:51:16.771Z",
+  "count": 10,
+  "verified": true,
+  "previousStatus": "قيد التنفيذ",
+  "status": "جاري التسديد",
+  "dailyStatsAdjustments": [
+    {
+      "day": "2026-12-10",
+      "count": 10,
+      "amount": 3150
+    }
+  ],
+  "ids": [
+    "6b1ab1b9420ce2bb1327a35c",
+    "6b1aa3d7420ce2bb1327751d",
+    "6b1aa3d4420ce2bb13277508",
+    "6b1aa3b3420ce2bb13277487",
+    "6b1aa334420ce2bb13277294",
+    "6b1aa313420ce2bb1327714f",
+    "6b1aa2e1420ce2bb132770e9",
+    "6b1a9f07420ce2bb1327666a",
+    "6b1a9e2f420ce2bb13276360",
+    "6b1a89d5420ce2bb13272cc2"
+  ],
+  "beforePath": "C:\\andreh\\payNet-main\\reports\\in-progress-payments-2026-12-11-before.json"
+}

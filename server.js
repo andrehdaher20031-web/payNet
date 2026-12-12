@@ -128,6 +128,8 @@ const startServer = async () => {
       if (process.env.ALRAGHEB_API_TOKEN && require('./services/alraghebApi').isCatalogEnabled()) {
         require('./services/alraghebCatalog.service').getCatalog({ background: true })
           .catch((error) => console.warn('Alragheb catalog warm-up unavailable:', error.code || 'CATALOG_UNAVAILABLE'));
+        require('./services/alraghebCatalog.service').gameCatalog.getCatalog({ background: true })
+          .catch((error) => console.warn('Alragheb games catalog warm-up unavailable:', error.code || 'CATALOG_UNAVAILABLE'));
       }
       startReconciliationScheduler();
       startDirectTopUpStatusScheduler();

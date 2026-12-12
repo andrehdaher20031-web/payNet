@@ -1,0 +1,114 @@
+{
+  "changedAt": "2026-12-10T09:44:46.466Z",
+  "requested": 6,
+  "matched": 6,
+  "modified": 6,
+  "verified": true,
+  "changes": [
+    {
+      "id": "6b197d6e420ce2bb13242ee8",
+      "previousStatus": "قيد التنفيذ",
+      "status": "جاري التسديد",
+      "automationStatus": "verification_required",
+      "automationReason": "AUTOMATION_CONNECTION_ERROR",
+      "updatedAt": "2026-12-10T09:44:46.466Z"
+    },
+    {
+      "id": "6b1a62d4420ce2bb1326bbfd",
+      "previousStatus": "قيد التنفيذ",
+      "status": "جاري التسديد",
+      "automationStatus": "verification_required",
+      "automationReason": "AUTOMATION_CONNECTION_ERROR",
+      "updatedAt": "2026-12-10T09:44:46.466Z"
+    },
+    {
+      "id": "6b1a63e7420ce2bb1326bf6d",
+      "previousStatus": "قيد التنفيذ",
+      "status": "جاري التسديد",
+      "automationStatus": "verification_required",
+      "automationReason": "AUTOMATION_CONNECTION_ERROR",
+      "updatedAt": "2026-12-10T09:44:46.466Z"
+    },
+    {
+      "id": "6b1a646b420ce2bb1326c0b6",
+      "previousStatus": "قيد التنفيذ",
+      "status": "جاري التسديد",
+      "automationStatus": "verification_required",
+      "automationReason": "AUTOMATION_CONNECTION_ERROR",
+      "updatedAt": "2026-12-10T09:44:46.466Z"
+    },
+    {
+      "id": "6b1a67b6420ce2bb1326cb4b",
+      "previousStatus": "قيد التنفيذ",
+      "status": "جاري التسديد",
+      "automationStatus": "verification_required",
+      "automationReason": "AUTOMATION_CONNECTION_ERROR",
+      "updatedAt": "2026-12-10T09:44:46.466Z"
+    },
+    {
+      "id": "6b1a6bfe420ce2bb1326d72e",
+      "previousStatus": "قيد التنفيذ",
+      "status": "جاري التسديد",
+      "automationStatus": "verification_required",
+      "automationReason": "AUTOMATION_CONNECTION_ERROR",
+      "updatedAt": "2026-12-10T09:44:46.466Z"
+    }
+  ],
+  "statsAdjustedAt": "2026-12-10T09:46:02.766Z",
+  "statsAdjustments": [
+    {
+      "day": "2026-12-10",
+      "delta": {
+        "count": 5,
+        "amount": 1095
+      },
+      "before": {
+        "source": {
+          "amount": 5271,
+          "count": 22
+        },
+        "target": {
+          "amount": 4630,
+          "count": 19
+        }
+      },
+      "after": {
+        "source": {
+          "amount": 4176,
+          "count": 17
+        },
+        "target": {
+          "amount": 5725,
+          "count": 24
+        }
+      }
+    },
+    {
+      "day": "2026-12-09",
+      "delta": {
+        "count": 1,
+        "amount": 240
+      },
+      "before": {
+        "source": {
+          "amount": 16011,
+          "count": 62
+        },
+        "target": {
+          "amount": -905,
+          "count": -4
+        }
+      },
+      "after": {
+        "source": {
+          "amount": 15771,
+          "count": 61
+        },
+        "target": {
+          "amount": -665,
+          "count": -3
+        }
+      }
+    }
+  ]
+}
