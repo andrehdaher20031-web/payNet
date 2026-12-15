@@ -106,6 +106,18 @@ bitakat: {
             port: process.env.SAWA_COMPANY_PORT,
         },
     },
+    waves: {
+        enabled: process.env.WAVES_ENABLED === "true",
+        provider: "waves",
+        aliases: ["waves", "ويف"],
+        accounting: {
+            enabled: process.env.WAVES_ACCOUNTING_ENABLED === "true",
+            companyName: "ويف",
+            port: process.env.WAVES_COMPANY_PORT,
+        },
+    },
+
+    
 
 };
 
