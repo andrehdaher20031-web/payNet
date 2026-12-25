@@ -2,6 +2,8 @@ const axios = require('axios');
 const proWaveOrders = require('../services/proWaveOrder.service');
 const proWaveProtocol = require('../services/proWaveProtocol.service');
 const proWaveProducts = require('../services/proWaveProduct.service');
+const { getItemsPayload, withItemsPayload } = require('../services/proWaveItemsPayload.service');
+const { isGameItem, hideGameCategories } = require('../services/gameProductClassification.service');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const ProWavePriceQuote = require('../models/ProWavePriceQuote');
@@ -432,12 +434,17 @@ const getAvailabilityState = (responseData) => {
   return null;
 };
 
-const getItemsPayload = (responseData) => responseData?.message?.data || {};
-
 const getProWaveItems = async (queryArgs) => {
   const response = await postToProWave('/get_items', {
     query_args: queryArgs,
   });
+
+  if (!getItemsPayload(response.data)) {
+    throw Object.assign(new Error('Invalid ProWave items response: missing items array'), {
+      status: 502,
+      code: 'INVALID_PROWAVE_ITEMS_RESPONSE',
+    });
+  }
 
   return response.data;
 };
@@ -950,24 +957,18 @@ const enrichItemsResponseWithPayNetPricing = async (responseData, exchangeRateCo
 
   if (!Array.isArray(payload.items)) return responseData;
 
-  return {
-    ...responseData,
-    message: {
-      ...responseData.message,
-      data: {
-        ...payload,
-        paynet_pricing: {
-          currency: PAYNET_CURRENCY,
-          exchange_rate: exchangeRateConfig.rate,
-          margin_percent: exchangeRateConfig.marginPercent,
-          rounding_step: exchangeRateConfig.roundingStep,
-          source: exchangeRateConfig.source,
-          updated_at: exchangeRateConfig.updatedAt,
-        },
-        items: await pricePublicCatalogItems(payload.items, exchangeRateConfig, 'digital_card'),
-      },
+  return withItemsPayload(responseData, {
+    ...payload,
+    paynet_pricing: {
+      currency: PAYNET_CURRENCY,
+      exchange_rate: exchangeRateConfig.rate,
+      margin_percent: exchangeRateConfig.marginPercent,
+      rounding_step: exchangeRateConfig.roundingStep,
+      source: exchangeRateConfig.source,
+      updated_at: exchangeRateConfig.updatedAt,
     },
-  };
+    items: await pricePublicCatalogItems(payload.items, exchangeRateConfig, 'digital_card'),
+  });
 };
 
 const roundMoney = (value, digits = 4) => {
@@ -1227,19 +1228,14 @@ const buildFilteredItemsResponse = ({
     ? payload.items.length
     : 30;
   const startIndex = (page_index - 1) * pageSize;
-  const filteredItems = items.filter((item) => item.item_group === item_group);
+  const filteredItems = items.filter((item) => (!item_group || item.item_group === item_group) && !isGameItem(item));
 
-  return {
-    ...responseData,
-    message: {
-      ...responseData.message,
-      data: {
-        ...payload,
-        items: filteredItems.slice(startIndex, startIndex + pageSize),
-        items_count: filteredItems.length,
-      },
-    },
-  };
+  return withItemsPayload(responseData, {
+    ...payload,
+    items: filteredItems.slice(startIndex, startIndex + pageSize),
+    items_count: filteredItems.length,
+    hasnext: startIndex + pageSize < filteredItems.length,
+  });
 };
 
 exports.getBalance = async (req, res) => {
@@ -1258,7 +1254,7 @@ exports.getCategories = async (req, res) => {
     const response = await getFromProWave('/get_categories', {
       params: { lang },
     });
-    sendSuccess(res, response.data);
+    sendSuccess(res, hideGameCategories(response.data));
   } catch (error) {
     sendError(res, error, 'Failed to get ProWave categories');
   }
@@ -1282,27 +1278,8 @@ exports.getItems = async (req, res) => {
       toCurrency: PAYNET_CURRENCY,
     });
 
-    if (item_group) {
-      const allItemsData = await getAllItemsFromProWave({
-        currency,
-        ordered_by,
-        sort,
-      });
-
-      responseData = buildFilteredItemsResponse({
-        ...allItemsData,
-        item_group,
-        page_index: normalizedPageIndex,
-      });
-    } else {
-      responseData = await getProWaveItems({
-        item_group,
-        page_index: normalizedPageIndex,
-        currency,
-        ordered_by,
-        sort,
-      });
-    }
+    const allItemsData = await getAllItemsFromProWave({ currency, ordered_by, sort });
+    responseData = buildFilteredItemsResponse({ ...allItemsData, item_group, page_index: normalizedPageIndex });
 
     sendSuccess(res, await enrichItemsResponseWithPayNetPricing(responseData, exchangeRateConfig));
   } catch (error) {
@@ -1504,6 +1481,11 @@ exports.createQuote = async (req, res) => {
 };
 
 exports.getDirectTopUpCatalog = async (req, res) => {
+  return res.status(410).json({ success: false, code: 'GAMES_MOVED_TO_ALRAGHEB',
+    message: 'شحن الألعاب متاح عبر الراغب', catalog_path: '/api/alragheb/games/products' });
+};
+
+exports.getLegacyDirectTopUpCatalog = async (req, res) => {
   try {
     const { game = '', currency = DEFAULT_PROWAVE_CURRENCY } = req.query;
     const normalizedGame = game ? normalizeDirectTopUpGame(game) : '';
@@ -1709,7 +1691,9 @@ const purchaseWithProvider = (operationType) => async (req, res) => {
     return res.status(status).json({ success: true, source: 'prowave', message: result.status === 'completed' ? 'تم تنفيذ الشراء' : 'تم حفظ محاولة الشراء؛ يجري التحقق من النتيجة', data: result });
   } catch (error) { return res.status(error.status || 500).json({ success: false, code: error.code || 'PURCHASE_ERROR', message: error.status ? error.message : 'تعذر تنفيذ الشراء؛ يمكنك استعادة المحاولة بمعرّفها' }); }
 };
-exports.createDirectTopUpRequest = purchaseWithProvider('direct_topup');
+exports.createDirectTopUpRequest = async (_req, res) => res.status(410).json({ success: false,
+  code: 'GAMES_MOVED_TO_ALRAGHEB', message: 'شحن الألعاب متاح عبر الراغب',
+  catalog_path: '/api/alragheb/games/products', order_path: '/api/alragheb/games/order' });
 
 exports.getDirectTopUpRequests = async (req, res) => {
   try {
@@ -1763,6 +1747,9 @@ exports.getProWavePurchaseContext = async (input) => {
     item = items.find((entry) => directTopUpItemMatchesRequest(entry, input.itemCode) && entry.provider_catalog_item);
   } else item = await findProWaveItemByCode({ item_code: input.itemCode, currency: input.currency, forceRefresh: true });
   if (!item) throw Object.assign(new Error('المنتج غير متوفر في كتالوج المزوّد الحالي'), { status: 404, code: 'ITEM_NOT_FOUND' });
+  if (input.operationType === 'digital_card' && isGameItem(item)) {
+    throw Object.assign(new Error('شحن الألعاب متاح عبر الراغب'), { status: 410, code: 'GAMES_MOVED_TO_ALRAGHEB' });
+  }
   if (input.operationType === 'digital_card') {
     const response = await getFromProWave('/check_availability', { params: { item_code: input.itemCode } });
     if (getAvailabilityState(response.data) === false) throw Object.assign(new Error('المنتج غير متوفر حالياً'), { status: 409, code: 'ITEM_UNAVAILABLE' });

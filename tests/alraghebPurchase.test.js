@@ -111,6 +111,37 @@ test('purchase integration on an isolated replica set (no live provider orders)'
     const buy = async (q, id = randomUUID()) => service.submit(String(user._id), { quote_id: q.quote_id, client_request_id: id });
     return { service, client: dependencies.client, restart: () => createOrderService(dependencies), user, other, raw, calls, quote, buy, outcome: (v) => { outcome = v; }, checking: (v) => { checking = v; }, replay: (v) => { replay = v; }, balance: async () => (await User.findById(user._id)).balance };
   }
+  await t.test('game order uses game catalog and cardPlay without admitting the chat route', async () => {
+    const f = await fixture();
+    await User.updateOne({ _id: f.user._id }, { $set: { 'card.cardapplication': false, 'card.cardPlay': true } });
+    Object.assign(f.raw, { id: 63, name: 'PUBG 60 UC', parent_id: 30, params: ['Player ID'],
+      product_type: 'package', qty_values: null, price: '200' });
+    const gameService = createOrderService({ client: f.client, readGameCatalog: async () => ({
+      products: [catalog.normalizeProduct(f.raw, 30)], categories: [
+        { id: 2, parent_id: 0, name: 'Games' }, { id: 3, parent_id: 2, name: 'PUBG GLOBAL' },
+        { id: 30, parent_id: 3, name: 'PUBG ROBOT' },
+      ],
+    }) });
+    await gameService.saveConfig(f.user._id, 63, { purchaseEnabled: true, billingUnitQty: 1,
+      fieldSchema: [{ key: 'playerId', required: true }], revision: 0, note: 'Game contract reviewed' }, 'games');
+    const quote = await gameService.createQuote(String(f.user._id), { product_id: 63, qty: 1,
+      params: { playerId: '001234' } }, 'games');
+    assert.equal(quote.total_amount_syp, '200.00');
+    assert.equal(quote.game, 'PUBG GLOBAL');
+    const body = { quote_id: quote.quote_id, client_request_id: randomUUID() };
+    await User.updateOne({ _id: f.user._id }, { $set: { 'card.cardapplication': true } });
+    await assert.rejects(gameService.submit(String(f.user._id), body), { code: 'ORDER_SCOPE_MISMATCH' });
+    await User.updateOne({ _id: f.user._id }, { $set: { 'card.cardapplication': false } });
+    assert.equal(await f.balance(), 1000);
+    const order = await gameService.submit(String(f.user._id), body, 'games');
+    assert.equal(order.status, 'completed');
+    assert.equal(order.service_type, 'games');
+    assert.equal(order.game, 'PUBG GLOBAL');
+    assert.equal(await f.balance(), 800);
+    assert.equal(f.calls.length, 1);
+    assert.equal((await Payment.findById(order.payment_id)).extra.service_type, 'games');
+    assert.equal((await gameService.listOrders(String(f.user._id), {}, false, 'games')).meta.total, 1);
+  });
   await t.test('quote and successful order preserve price, quantity, account and one debit', async () => {
     const f = await fixture(); const q = await f.quote();
     assert.equal(q.currency, 'SYP'); assert.equal(q.total_amount_syp, '500.00');

@@ -7,6 +7,7 @@ const schema = new mongoose.Schema({
   orderUuid: { type: String, required: true, unique: true },
   providerOrderId: String,
   productId: Number, productName: String, qty: Number,
+  serviceType: { type: String, enum: ['chat', 'games'], default: 'chat' }, gameName: String,
   params: mongoose.Schema.Types.Mixed,
   totalSyp: String, price: String, billingUnitQty: Number,
   markupPercent: String, markupFixedSyp: String, providerCostEstimateSyp: String, estimatedProfitSyp: String,

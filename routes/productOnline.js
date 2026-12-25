@@ -17,6 +17,10 @@ router.get('/get-product-online', async (req, res) => {
         const products = await getOrSet(cacheKey("productOnline:by-name", { name }), 300, () =>
             ProductOnline.find({ name: name }).select('name type note cards').lean()
         );
+        if (products.some((product) => product.type === 'game')) {
+            return res.status(410).json({ code: 'GAMES_MOVED_TO_ALRAGHEB',
+                message: 'كتالوج الألعاب متاح عبر الراغب', catalog_path: '/api/alragheb/games/products' });
+        }
         const card = products.map(p => p.cards)
         res.status(201).json({ card, products });
     } catch (err) {
@@ -27,8 +31,8 @@ router.get('/get-product-online', async (req, res) => {
 router.get('/get-product-online/name', async (req, res) => {
 
     try {
-        const productName = await getOrSet(cacheKey("productOnline:names", req.query), 300, () =>
-            ProductOnline.find().select('name type note').sort({ name: 1 }).lean()
+        const productName = await getOrSet(cacheKey("productOnline:names:v2", req.query), 300, () =>
+            ProductOnline.find({ type: { $ne: 'game' } }).select('name type note').sort({ name: 1 }).lean()
         );
         res.status(201).json({ productName });
     } catch (err) {
@@ -40,7 +44,10 @@ router.get('/get-product-online/name/:id', async (req, res) => {
 
     try {
         const id = req.params.id
-        const products = await ProductOnline.findById(id).select('cards').lean()
+        const products = await ProductOnline.findById(id).select('type cards').lean()
+        if (!products) return res.status(404).json({ message: 'Product not found' });
+        if (products.type === 'game') return res.status(410).json({ code: 'GAMES_MOVED_TO_ALRAGHEB',
+            message: 'كتالوج الألعاب متاح عبر الراغب', catalog_path: '/api/alragheb/games/products' });
         res.status(201).json(products.cards)
 
     } catch (err) {

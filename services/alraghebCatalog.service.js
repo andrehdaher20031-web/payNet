@@ -3,6 +3,7 @@ const { customerText } = require('../utils/customerPresentation');
 const { cache } = require('./cache.service');
 
 const ROOT_ID = 1;
+const GAMES_ROOT_ID = 2;
 const CACHE_KEY = 'alragheb:chat-catalog:v4';
 const CACHE_SECONDS = 120;
 const STALE_SECONDS = 60 * 60;
@@ -193,22 +194,23 @@ const selectContent = (catalog, categoryId, query = {}) => {
   };
 };
 
-const createCatalogService = ({ client = provider, storage = cache, now = Date.now, snapshots = null } = {}) => {
+const createCatalogService = ({ client = provider, storage = cache, now = Date.now, snapshots = null,
+  rootId = ROOT_ID, rootName = 'تطبيقات الدردشة', cacheKey = CACHE_KEY } = {}) => {
   let inFlight = null;
   let nextRetryAt = 0;
   let lastFailure = null;
   let lastSyncedAt = null;
-  const storageKey = () => snapshots?.namespace ? `${CACHE_KEY}:${snapshots.namespace()}` : CACHE_KEY;
+  const storageKey = () => snapshots?.namespace ? `${cacheKey}:${snapshots.namespace()}` : cacheKey;
   const usable = (value) => value && Array.isArray(value.products) && Array.isArray(value.categories) &&
-    value.categories.some((category) => category.id === ROOT_ID) &&
+    value.categories.some((category) => category.id === rootId) &&
     Number.isFinite(Date.parse(value.synced_at)) && Date.parse(value.synced_at) <= now() &&
     now() - Date.parse(value.synced_at) < STALE_SECONDS * 1000;
   const snapshotError = (error) => console.warn('Alragheb catalog snapshot unavailable:', error.code || error.name || 'STORAGE_ERROR');
 
   const fetchCatalog = async () => {
-    const categories = new Map([[ROOT_ID, { id: ROOT_ID, name: 'تطبيقات الدردشة', parent_id: 0, image_url: '' }]]);
+    const categories = new Map([[rootId, { id: rootId, name: rootName, parent_id: 0, image_url: '' }]]);
     const products = new Map();
-    let pending = [ROOT_ID];
+    let pending = [rootId];
     const useIndex = typeof client.getContentIndex === 'function' && typeof client.getProducts === 'function';
     let fullProducts;
     if (useIndex) {
@@ -241,7 +243,7 @@ const createCatalogService = ({ client = provider, storage = cache, now = Date.n
         }
         for (const raw of content.categories) {
           const id = integer(raw?.id);
-          if (!id || id === ROOT_ID || integer(raw.parent_id) !== parentId || typeof raw.name !== 'string' || !raw.name.trim()) throw malformed();
+          if (!id || id === rootId || integer(raw.parent_id) !== parentId || typeof raw.name !== 'string' || !raw.name.trim()) throw malformed();
           if (categories.has(id)) {
             if (categories.get(id).parent_id !== parentId) throw malformed();
             continue;
@@ -328,7 +330,11 @@ const createCatalogService = ({ client = provider, storage = cache, now = Date.n
   return { getCatalog, getStatus };
 };
 
+const snapshots = require('./alraghebCatalogSnapshot.service');
+const gameCatalog = createCatalogService({ rootId: GAMES_ROOT_ID, rootName: 'شحن الألعاب',
+  cacheKey: 'alragheb:games-catalog:v1', snapshots: snapshots.forScope('games') });
+
 module.exports = {
-  ...createCatalogService({ snapshots: require('./alraghebCatalogSnapshot.service') }), ROOT_ID, createCatalogService, categorySummary,
+  ...createCatalogService({ snapshots }), gameCatalog, ROOT_ID, GAMES_ROOT_ID, createCatalogService, categorySummary,
   integer, normalizeProduct, normalizeQuantity, parseQuery, selectContent, selectProducts, serializeProduct,
 };

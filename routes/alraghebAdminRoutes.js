@@ -4,6 +4,9 @@ const requireAdmin = require('../middleware/requireAdmin');
 const controller = require('../controllers/alraghebController');
 
 router.use(authMiddleware, requireAdmin);
+router.get('/games/products', controller.getAdminGameProducts);
+router.post('/games/catalog/refresh', controller.refreshGameCatalog);
+router.patch('/games/products/:productId', controller.saveGameConfig);
 router.get('/products', controller.getAdminProducts);
 router.post('/catalog/refresh', controller.refreshCatalog);
 router.get('/pricing/rules', controller.pricingRules);

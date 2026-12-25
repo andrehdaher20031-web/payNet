@@ -23,6 +23,7 @@ const uuid = (id) => typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-
 const publicOrder = (t, admin = false) => ({
   transaction_id: String(t._id), payment_id: String(t.payment), product_id: t.productId,
   product_name: admin ? t.productName : customerText(t.productName), qty: t.qty, params: t.params, status: t.status,
+  service_type: t.serviceType || 'chat', ...(t.serviceType === 'games' ? { game: t.gameName } : {}),
   provider_status: t.providerStatus, total_amount_syp: t.totalSyp, currency: 'SYP',
   refunded_amount_syp: t.refundedAt ? t.totalSyp : '0', result: t.result ?? null,
   created_at: t.createdAt, updated_at: t.updatedAt,
@@ -36,6 +37,7 @@ const publicOrder = (t, admin = false) => ({
     revision: t.__v || 0, resolution: t.resolution || null } : {}),
 });
 const quoteView = (q) => ({ quote_id: String(q._id), product_id: q.productId, qty: q.qty,
+  service_type: q.serviceType || 'chat', ...(q.serviceType === 'games' ? { game: q.gameName } : {}),
   price_per_billing_unit_syp: q.saleUnitPrice ?? q.price, fixed_fee_syp: q.markupFixedSyp ?? '0', billing_unit_qty: q.billingUnitQty,
   total_before_rounding_syp: q.totalBeforeRoundingSyp, total_amount_syp: q.totalSyp,
   currency: 'SYP', expires_at: q.expiresAt, rounding_policy: q.roundingPolicy });
@@ -62,7 +64,8 @@ function pricingRuleFor(snapshot, rules, categoryId) {
   return null;
 }
 
-function createOrderService({ client = provider, readCatalog = (options) => catalog.getCatalog(options), onChange = async () => {} } = {}) {
+function createOrderService({ client = provider, readCatalog = (options) => catalog.getCatalog(options),
+  readGameCatalog = (options) => catalog.gameCatalog.getCatalog(options), onChange = async () => {} } = {}) {
   let topologyCheckedAt = 0;
   async function checkDatabase() {
     if (Date.now() - topologyCheckedAt < 60000) return;
@@ -81,41 +84,52 @@ function createOrderService({ client = provider, readCatalog = (options) => cata
     try { return await session.withTransaction(() => fn(session)); }
     finally { await session.endSession(); }
   }
-  async function freshProductContext(id) {
+  const readScope = (scope, options) => scope === 'games' ? readGameCatalog(options) : readCatalog(options);
+  const gameNameFor = (snapshot, categoryId) => {
+    let category = snapshot.categories.find((item) => item.id === categoryId);
+    while (category && category.parent_id !== catalog.GAMES_ROOT_ID && category.parent_id !== 0) {
+      category = snapshot.categories.find((item) => item.id === category.parent_id);
+    }
+    return category?.name || '';
+  };
+  async function freshProductContext(id, scope = 'chat') {
     if (!pricing.positiveInt(id)) fail('INVALID_PRODUCT', 'معرّف المنتج غير صالح');
-    const snapshot = await readCatalog();
+    const snapshot = await readScope(scope);
     const existing = snapshot.products.find((p) => p.id === Number(id));
-    if (!existing) fail('PRODUCT_NOT_FOUND', 'المنتج ليس ضمن تطبيقات الدردشة', 404);
-    if (snapshot.stale) fail('STALE_CATALOG', 'تعذر تحديث كتالوج التطبيقات', 503);
+    if (!existing) fail('PRODUCT_NOT_FOUND', 'المنتج غير موجود في القسم المطلوب', 404);
+    if (snapshot.stale) fail('STALE_CATALOG', 'تعذر تحديث كتالوج المنتجات', 503);
     const raw = await client.getProduct(Number(id));
     if (!Array.isArray(raw.params) || raw.params.some((field) => typeof field !== 'string' || !field.trim())) fail('INVALID_PRODUCT_FIELDS', 'تعذر التحقق من حقول شحن المنتج', 502);
-    return { product: catalog.normalizeProduct(raw, existing.category_id), snapshot };
+    return { product: catalog.normalizeProduct(raw, existing.category_id), snapshot,
+      gameName: scope === 'games' ? gameNameFor(snapshot, existing.category_id) : '' };
   }
-  const freshProduct = async (id) => (await freshProductContext(id)).product;
-  async function permission(userId) {
+  const freshProduct = async (id, scope) => freshProductContext(id, scope);
+  async function permission(userId, scope = 'chat') {
     const user = await User.findById(userId).lean();
-    if (!user || (user.role !== 'admin' && user.card?.cardapplication !== true)) fail('FORBIDDEN', 'شراء التطبيقات غير متاح لهذا الحساب', 403);
+    const allowed = scope === 'games' ? user?.card?.cardPlay === true : user?.card?.cardapplication === true;
+    if (!user || (user.role !== 'admin' && !allowed)) fail('FORBIDDEN', 'شراء هذا المنتج غير متاح لهذا الحساب', 403);
     return user;
   }
   function purchaseGate() {
     if (!pricing.enabled() || !pricing.moneyReady() || !provider.isCatalogEnabled()) fail('PURCHASE_DISABLED', 'الشراء متوقف مؤقتًا', 503);
   }
-  async function priced(id, qty, params) {
-    const product = await freshProduct(id);
+  async function priced(id, qty, params, scope = 'chat') {
+    const { product, gameName } = await freshProduct(id, scope);
     const config = await Config.findOne({ productId: product.id }).lean();
     if (!config?.purchaseEnabled || config.contractHash !== pricing.contractHash(product)) fail('PRODUCT_NOT_CONFIGURED', 'إعدادات شراء المنتج غير معتمدة', 409);
     if (!product.available) fail('PRODUCT_UNAVAILABLE', 'المنتج غير متوفر حاليًا', 409);
     qty = pricing.validateQuantity(product.quantity_rules, qty);
-    return { product, config, qty, params: pricing.validateFields(config.fieldSchema, params), ...pricing.calculate(product.provider_price, qty, config.billingUnitQty, config) };
+    return { product, gameName, config, qty, params: pricing.validateFields(config.fieldSchema, params), ...pricing.calculate(product.provider_price, qty, config.billingUnitQty, config) };
   }
-  async function createQuote(userId, body) {
+  async function createQuote(userId, body, scope = 'chat') {
     purchaseGate();
     await operations.assertPurchasingAllowed('alragheb');
-    await permission(userId);
+    await permission(userId, scope);
     const recent = await Quote.countDocuments({ user: userId, createdAt: { $gte: new Date(Date.now() - 60000) } });
     if (recent >= 20) fail('RATE_LIMITED', 'يرجى الانتظار قبل طلب سعر جديد', 429);
-    const value = await priced(body.product_id, body.qty, body.params);
+    const value = await priced(body.product_id, body.qty, body.params, scope);
     const q = await Quote.create({ user: userId, productId: value.product.id, productName: value.product.name,
+      serviceType: scope, gameName: value.gameName,
       qty: value.qty, params: value.params, configRevision: value.config.revision,
       contractHash: value.config.contractHash, price: value.price, billingUnitQty: value.config.billingUnitQty,
       totalBeforeRoundingSyp: value.totalBeforeRoundingSyp, totalSyp: value.totalSyp,
@@ -125,8 +139,8 @@ function createOrderService({ client = provider, readCatalog = (options) => cata
       expiresAt: new Date(Date.now() + 120000) });
     return quoteView(q);
   }
-  async function saveConfig(actor, productId, body) {
-    const { product, snapshot } = await freshProductContext(productId);
+  async function saveConfig(actor, productId, body, scope = 'chat') {
+    const { product, snapshot } = await freshProductContext(productId, scope);
     return atomic(async (session) => {
       const before = await Config.findOne({ productId: product.id }).session(session).lean();
       if ((before?.revision || 0) !== body.revision) fail('CONFIG_CHANGED', 'تغير إعداد المنتج، أعد تحميله', 409);
@@ -276,27 +290,30 @@ function createOrderService({ client = provider, readCatalog = (options) => cata
         ...(admin ? { config: config || null, category_pricing_rule: publicRule(pricingRuleFor(snapshot, rules, p.category_id)) } : {}) };
     });
   }
-  async function submit(userId, body) {
+  async function submit(userId, body, scope = 'chat') {
     if (!objectId(body.quote_id) || !uuid(body.client_request_id)) fail('INVALID_ORDER', 'بيانات تأكيد الطلب غير صالحة');
     const findPrevious = () => Transaction.findOne({ user: userId, clientRequestId: body.client_request_id }).lean();
     const previous = await findPrevious();
     if (previous) {
       if (String(previous.quote) !== body.quote_id) fail('IDEMPOTENCY_CONFLICT', 'معرّف المحاولة مستخدم لطلب مختلف', 409);
+      if ((previous.serviceType || 'chat') !== scope) fail('ORDER_SCOPE_MISMATCH', 'نوع الطلب لا يطابق مسار الشراء', 409);
       return publicOrder(previous);
     }
     purchaseGate();
     await operations.assertPurchasingAllowed('alragheb');
-    await permission(userId);
+    await permission(userId, scope);
     const q = await Quote.findOne({ _id: body.quote_id, user: userId }).lean();
     if (!q || q.expiresAt <= new Date() || q.usedAt) {
       const committed = await findPrevious();
       if (committed) {
         if (String(committed.quote) !== body.quote_id) fail('IDEMPOTENCY_CONFLICT', 'معرّف المحاولة مستخدم لطلب مختلف', 409);
+        if ((committed.serviceType || 'chat') !== scope) fail('ORDER_SCOPE_MISMATCH', 'نوع الطلب لا يطابق مسار الشراء', 409);
         return publicOrder(committed);
       }
       fail('QUOTE_EXPIRED', 'انتهى عرض السعر أو تم استخدامه', 409);
     }
-    const current = await priced(q.productId, q.qty, q.params);
+    if ((q.serviceType || 'chat') !== scope) fail('ORDER_SCOPE_MISMATCH', 'عرض السعر لا يطابق مسار الشراء', 409);
+    const current = await priced(q.productId, q.qty, q.params, scope);
     if (q.roundingPolicy !== pricing.ROUNDING_POLICY || current.config.revision !== q.configRevision || current.price !== q.price || current.totalSyp !== q.totalSyp || current.config.contractHash !== q.contractHash) fail('QUOTE_CHANGED', 'تغير السعر أو إعداد المنتج، يرجى مراجعة عرض جديد', 409);
     let transaction;
     try {
@@ -308,14 +325,18 @@ function createOrderService({ client = provider, readCatalog = (options) => cata
         if (!conf.matchedCount) fail('QUOTE_CHANGED', 'تغير إعداد المنتج', 409);
         const amount = Number(q.totalSyp);
         const user = await User.findOneAndUpdate({ _id: userId, balance: { $gte: amount, $lte: pricing.MAX_WALLET_SYP },
-          $or: [{ role: 'admin' }, { 'card.cardapplication': true }] }, pricing.walletAdjustment(`-${q.totalSyp}`), { new: true, session });
+          $or: [{ role: 'admin' }, { [scope === 'games' ? 'card.cardPlay' : 'card.cardapplication']: true }] },
+        pricing.walletAdjustment(`-${q.totalSyp}`), { new: true, session });
         if (!user) fail('INSUFFICIENT_BALANCE', 'رصيد المحفظة غير كاف أو صلاحية الشراء متوقفة', 409);
         const transactionId = new mongoose.Types.ObjectId();
-        const [payment] = await Payment.create([{ user: userId, email: user.email, company: 'Alragheb', landline: Object.values(q.params || {}).join(' / '),
+        const [payment] = await Payment.create([{ user: userId, email: user.email, company: scope === 'games' ? q.gameName : 'Alragheb',
+          landline: Object.values(q.params || {}).join(' / '),
           amount, calculatedAmount: amount, paymentType: 'cash', status: 'قيد التنفيذ',
-          extra: { provider: 'alragheb', transaction_id: String(transactionId), product_id: q.productId, product_name: q.productName, qty: q.qty, currency: 'SYP' } }], { session });
+          extra: { provider: 'alragheb', service_type: scope, game: q.gameName, transaction_id: String(transactionId),
+            product_id: q.productId, product_name: q.productName, qty: q.qty, currency: 'SYP' } }], { session });
         const [t] = await Transaction.create([{ _id: transactionId, user: userId, payment: payment._id, quote: q._id,
           clientRequestId: body.client_request_id, orderUuid: randomUUID(), productId: q.productId, productName: q.productName,
+          serviceType: scope, gameName: q.gameName,
           qty: q.qty, params: q.params, totalSyp: q.totalSyp, price: q.price, billingUnitQty: q.billingUnitQty, roundingPolicy: q.roundingPolicy,
           markupPercent: q.markupPercent, markupFixedSyp: q.markupFixedSyp, providerCostEstimateSyp: q.providerCostEstimateSyp, estimatedProfitSyp: q.estimatedProfitSyp }], { session });
         await recordPaymentStats(payment, 1, session);
@@ -325,6 +346,7 @@ function createOrderService({ client = provider, readCatalog = (options) => cata
       const duplicate = await findPrevious();
       if (!duplicate) throw error;
       if (String(duplicate.quote) !== body.quote_id) fail('IDEMPOTENCY_CONFLICT', 'معرّف المحاولة مستخدم لطلب مختلف', 409);
+      if ((duplicate.serviceType || 'chat') !== scope) fail('ORDER_SCOPE_MISMATCH', 'نوع الطلب لا يطابق مسار الشراء', 409);
       return publicOrder(duplicate);
     }
     await changed().catch(() => {});
@@ -476,17 +498,18 @@ function createOrderService({ client = provider, readCatalog = (options) => cata
     finally { await Transaction.updateOne({ _id: id, leaseToken: token }, { $set: { leaseToken: null, leaseUntil: new Date(0) } }); }
     return getOrder(body.actorId, id, true);
   }
-  async function getOrder(userId, id, admin = false) {
+  async function getOrder(userId, id, admin = false, scope = null) {
     if (!objectId(id)) fail('ORDER_NOT_FOUND', 'الطلب غير موجود', 404);
-    const order = await Transaction.findOne({ _id: id, ...(admin ? {} : { user: userId }) }).lean();
+    const order = await Transaction.findOne({ _id: id, ...(admin ? {} : { user: userId }),
+      ...(scope ? { serviceType: scope } : {}) }).lean();
     if (!order) fail('ORDER_NOT_FOUND', 'الطلب غير موجود', 404);
     return publicOrder(order, admin);
   }
-  async function listOrders(userId, query = {}, admin = false) {
+  async function listOrders(userId, query = {}, admin = false, scope = null) {
     const page = query.page === undefined ? 1 : Number(query.page);
     const limit = query.limit === undefined ? 20 : Number(query.limit);
     if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('INVALID_QUERY', 'التصفح غير صالح');
-    const filter = admin ? {} : { user: userId };
+    const filter = { ...(admin ? {} : { user: userId }), ...(scope ? { serviceType: scope } : {}) };
     if (query.status) {
       if (!['pending', 'unknown', 'manual_review', 'completed', 'refunded'].includes(query.status)) fail('INVALID_QUERY', 'الحالة غير صالحة');
       filter.status = query.status;

@@ -1,4 +1,5 @@
 const { randomUUID } = require('crypto');
+const { isGameItem } = require('../services/gameProductClassification.service');
 
 const Payment = require('../models/Payment');
 const User = require('../models/User');
@@ -198,23 +199,9 @@ const classifyAlesoProduct = (product = {}) => {
 };
 
 const DIRECT_TOPUP_ONLY_MESSAGE =
-  'هذا المنتج يجب أن يرسل عبر مسار الشحن المباشر فقط';
+  'شحن الألعاب متاح عبر الراغب فقط';
 
-const isReservedDirectTopUpProduct = (product = {}) => {
-  const text = normalizeText(
-    [product.category_name, product.name, product.product_type].filter(Boolean).join(' ')
-  ).replace(/[_-]+/g, ' ');
-  const compactText = text.replace(/\s+/g, '');
-
-  return (
-    /\bpubg\b/.test(text) ||
-    text.includes('ببجي') ||
-    text.includes('بوبجي') ||
-    /\bfree\s*fire\b/.test(text) ||
-    compactText.includes('freefire') ||
-    text.includes('فري فاير')
-  );
-};
+const isReservedDirectTopUpProduct = (product = {}) => isGameItem(product);
 
 const filterReservedDirectTopUpProducts = (products = []) =>
   products.filter((product) => !isReservedDirectTopUpProduct(product));

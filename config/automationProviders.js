@@ -35,7 +35,7 @@ const providers = {
         },
 
     },
-bitakat: {
+    bitakat: {
         enabled: process.env.BITAKAT_ENABLED === "true",
         provider: "bitakat",
         aliases: ["bitakat", "بطاقات"],
@@ -51,8 +51,8 @@ bitakat: {
         provider: "mts",
         aliases: ["mts", "متس"],
         accounting: {
-            enabled: process.env.MTS_ACCOUNTING_ENABLED === "true",     
-         companyName: "متس",
+            enabled: process.env.MTS_ACCOUNTING_ENABLED === "true",
+            companyName: "متس",
             port: process.env.MTS_COMPANY_PORT,
         },
     },
@@ -77,6 +77,102 @@ bitakat: {
             port: process.env.SCSNET_COMPANY_PORT,
         },
     },
+    view: {
+        enabled: process.env.VIEW_ENABLED === "true",
+
+        provider: "view",
+
+        aliases: [
+            "view",
+            "فيو",
+        ],
+
+        accounting: {
+            enabled:
+                process.env.VIEW_ACCOUNTING_ENABLED === "true",
+
+            companyName: "فيو",
+
+            port: process.env.VIEW_COMPANY_PORT,
+        },
+    },
+    sawa: {
+        enabled: process.env.SAWA_ENABLED === "true",
+        provider: "sawa",
+        aliases: ["sawa", "سوا"],
+        accounting: {
+            enabled: process.env.SAWA_ACCOUNTING_ENABLED === "true",
+            companyName: "سوا",
+            port: process.env.SAWA_COMPANY_PORT,
+        },
+    },
+    waves: {
+        enabled: process.env.WAVES_ENABLED === "true",
+        provider: "waves",
+        aliases: ["waves", "ويف"],
+        accounting: {
+            enabled: process.env.WAVES_ACCOUNTING_ENABLED === "true",
+            companyName: "ويف",
+            port: process.env.WAVES_COMPANY_PORT,
+        },
+    },
+
+
+    elcom: {
+        enabled: process.env.ELCOM_ENABLED === "true",
+
+        provider: "elcom",
+
+        aliases: [
+            "elcom",
+            "e-lcom",
+            "الكم",
+            "الكوم",
+            "إلكوم",
+        ],
+
+        accounting: {
+            enabled:
+                process.env.ELCOM_ACCOUNTING_ENABLED === "true",
+
+            companyName: "الكم",
+
+            port: process.env.ELCOM_COMPANY_PORT,
+        },
+    },
+
+        // ==========================================
+    // HIFI
+    // ==========================================
+
+    hifi: {
+        enabled:
+            process.env.HIFI_ENABLED === "true",
+
+        provider: "hifi",
+
+        aliases: [
+            "hifi",
+            "hi-fi",
+            "هاي فاي",
+            "هايفاي",
+        ],
+
+        accounting: {
+            enabled:
+                process.env.HIFI_ACCOUNTING_ENABLED === "true",
+
+            companyName: "هاي فاي",
+
+            port: process.env.HIFI_COMPANY_PORT,
+        },
+    },
+
+
+
+
+
+
 };
 
 // ==========================================
