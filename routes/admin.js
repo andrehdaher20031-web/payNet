@@ -46,6 +46,28 @@ router.use((req, res, next) => {
     return CUSTOMER_PATHS.has(req.path) ? next() : requireAdmin(req, res, next);
   });
 });
+const units = require('../workers/unitWorker');
+router.get('/unit-review', async (req,res) => {
+  try {
+    const rows = await InternetPayment.find({...units.active,automationStatus:'verification_required'})
+      .select('landline company amount createdAt unitReviewReady').sort({createdAt:1}).limit(100).lean();
+    res.json(rows);
+  } catch { res.sendStatus(503); }
+});
+router.post('/unit-review/:id', async (req,res) => {
+  const {state, evidence} = req.body || {};
+  if (!/^[a-f0-9]{24}$/.test(req.params.id) || !['manual','completed'].includes(state)
+      || typeof evidence !== 'string' || evidence.trim().length < 3 || evidence.length > 120)
+    return res.status(400).json({message:'أدخل مرجع التحقق من سجل الشركة'});
+  try {
+    const result = await units.settle({...units.review,_id:req.params.id},
+      {state}, req.app.get('io'),
+      {state,evidence:evidence.trim(),actor:String(req.user.id),at:new Date()});
+    if (!result) return res.status(409).json({message:'تغيرت حالة الطلب أو لا يزال قيد التنفيذ'});
+    res.json({success:true});
+  } catch { res.sendStatus(503); }
+});
+
 const FINAL_STATUSES = ['تم التسديد', 'غير مسددة'];
 const PROVIDER_MANAGED_PENDING_EXCLUSIONS = [{ 'extra.provider': { $in: ['prowave', 'alragheb', 'aleso'] } }];
 const ADMIN_PENDING_PAYMENT_FILTER = {
@@ -178,6 +200,7 @@ router.get('/pending', authMiddleware, async (req, res) => {
 router.get('/in-progress', async (req, res) => {
   try {
     const payments = await InternetPayment.find({
+      unitKey: { $exists:false },
       status: { $in: ['قيد التنفيذ', 'قيد التنفيذ لدى Prowave'] },
     })
       .select(PAYMENT_FIELDS)
@@ -415,9 +438,9 @@ router.get('/user/pending', authMiddleware, async (req, res) => {
 
     const payments = await InternetPayment.find({
       user: userId,
-      status: { $in: ['جاري التسديد'] },
+      $or: [{status:'جاري التسديد'}, {unitKey:{$exists:true},status:{$in:['قيد التنفيذ','بدء التسديد']}}],
     })
-      .select(PAYMENT_FIELDS)
+      .select(PAYMENT_FIELDS + ' automationStatus')
       .sort({ createdAt: -1 })
       .lean();
 

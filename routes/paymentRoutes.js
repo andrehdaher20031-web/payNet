@@ -103,6 +103,46 @@ const emitPendingPayments = async (req) => {
   publishPendingPayments(io, pendingPayments);
 };
 
+const { categories, carrierFor, unitCost } = require('../services/unitPricing');
+const { walletAdjustment } = require('../utils/money');
+
+// The worker delivers this one-use capability only to Daher over HTTPS.
+router.post('/unit-verify', async (req, res) => {
+  res.set('Cache-Control','no-store');
+  const {id,permit,checkOnly} = req.body || {};
+  if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id) || typeof checkOnly !== 'boolean' ||
+      typeof permit !== 'string' || !/^[0-9a-f]{64}$/.test(permit)) return res.sendStatus(403);
+  try {
+    const { active, permitHash } = require('../workers/unitWorker');
+    const order = await Payment.findOneAndUpdate({
+      ...active, _id:id, unitKey:{$type:'string'}, automationStatus:'processing',
+      automationStartedAt:{$gt:new Date(Date.now()-60000)},
+      unitPermitHash:permitHash(permit,checkOnly),
+    },{$unset:{unitPermitHash:1}}).select('unitCarrier landline amount calculatedAmount').lean();
+    if (!order || unitCost(order.unitCarrier,order.amount,order.landline) !== order.calculatedAmount)
+      return res.sendStatus(403);
+    return res.json({id,checkOnly,carrier:order.unitCarrier,phone:order.landline,amount:order.amount});
+  } catch { return res.sendStatus(503); }
+});
+
+router.get('/unit-options', authMiddleware, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select('balance card').lean();
+    if (!user || user.card?.cardSyriatel === false) return res.sendStatus(403);
+    return res.set('Cache-Control','no-store').json({ categories, balance:user.balance });
+  } catch { return res.sendStatus(503); }
+});
+
+router.get('/unit-status/:id', authMiddleware, async (req,res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.sendStatus(400);
+    const payment = await Payment.findOne({_id:req.params.id,user:req.user.id,unitKey:{$exists:true}})
+      .select('status automationStatus receiptNumber').lean();
+    if (!payment) return res.sendStatus(404);
+    return res.set('Cache-Control','no-store').json(payment);
+  } catch { return res.sendStatus(503); }
+});
+
 router.post('/internet-full', authMiddleware, async (req, res) => {
   let session;
 
@@ -130,7 +170,14 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
     // ==========================================
 
     const paymentAmount = Number(amount);
-    const amountToDeduct = Number(calculatedAmount);
+    const carrier = carrierFor(company);
+    const amountToDeduct = carrier ? unitCost(carrier, paymentAmount, landline) : Number(calculatedAmount);
+    const requestId = req.body.unitRequestId;
+    const unitKey = carrier ? String(userId) + ':' + requestId : undefined;
+    if (carrier && (!amountToDeduct || Number(calculatedAmount) !== amountToDeduct ||
+        typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId))) {
+      return res.status(400).json({message:'تحقق من الرقم والفئة والتكلفة وحدّث الصفحة'});
+    }
 
     if (
       !landline ||
@@ -170,13 +217,15 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
     // 3. Check automation availability
     // ==========================================
     const isPackage = String(speed || '').includes('GB');
-    const automation = isPackage ? null : getAutomationProvider(company);
+    const automation = carrier
+      ? {provider:'daher-units'}
+      : isPackage ? null : getAutomationProvider(company);
 
     const isAutomatic = Boolean(automation);
 
     // Validate automatic payment amount
 
-    if (isAutomatic && !Number.isSafeInteger(paymentAmount)) {
+    if (!carrier && isAutomatic && !Number.isSafeInteger(paymentAmount)) {
       return res.status(400).json({
         message: 'مبلغ التسديد الآلي غير صحيح',
       });
@@ -189,6 +238,7 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
 
     let payment;
     let debited;
+    let replay;
 
     // ==========================================
     // 4. Start MongoDB transaction
@@ -207,7 +257,17 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
 
       // Check admin role
 
-      const isAdmin = user.role === 'admin';
+      const isAdmin = !carrier && user.role === 'admin';
+      if (carrier) {
+        if (user.card?.cardSyriatel === false) throw createError(403, 'الخدمة غير مفعلة');
+        const prior = await Payment.findOne({unitKey}).session(session);
+        if (prior) {
+          if (prior.unitCarrier !== carrier || prior.amount !== paymentAmount || prior.landline !== landline)
+            throw createError(409, 'معرّف الطلب مستخدم لعملية مختلفة');
+          replay = {payment:{_id:prior._id,status:prior.status},newBalance:user.balance,paymentMode:prior.paymentMode,automationStatus:prior.automationStatus};
+          return;
+        }
+      }
 
       // ==========================================
       // 5. Check user balance
@@ -224,17 +284,19 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
       const recentDuplicate = await Payment.findOne({
         user: userId,
         landline,
-        company,
-        speed,
+        ...(carrier ? {company:{$in:['تحويل وحدات MTN','تحويل وحدات سريتل','تحويل وحدات سيريتل']}} : { company, speed, email }),
         amount: paymentAmount,
-        email,
 
         createdAt: {
           $gt: new Date(Date.now() - 60 * 1000),
         },
-      }).session(session);
+      }).sort({ createdAt:-1, _id:-1 }).session(session);
 
-      if (recentDuplicate) {
+      if (recentDuplicate && carrier && req.body.confirmRepeat !== String(recentDuplicate._id)) {
+        throw Object.assign(createError(409, 'أرسلت طلبًا مماثلًا خلال دقيقة. هل تريد شحن الرقم مرة أخرى؟'),
+          {repeatId:String(recentDuplicate._id)});
+      }
+      if (recentDuplicate && !carrier) {
         throw createError(409, 'تم إرسال طلب مماثل خلال الدقيقة الماضية');
       }
 
@@ -255,7 +317,7 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
               }),
         },
 
-        {
+        carrier ? walletAdjustment(-amountToDeduct) : {
           $inc: {
             balance: -amountToDeduct,
           },
@@ -289,8 +351,8 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
 
         calculatedAmount: amountToDeduct,
 
-        paymentType,
-        extra,
+        paymentType: carrier ? 'cash' : paymentType,
+        ...(carrier ? { unitKey, unitCarrier:carrier, extra:{} } : { extra }),
 
         // Main payment status
 
@@ -312,6 +374,7 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
       });
 
       await payment.save({ session });
+      if (carrier) await recordPaymentStats(payment, 1, session);
     });
 
     // ==========================================
@@ -319,7 +382,8 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
     // ==========================================
 
     try {
-      await recordPaymentStats(payment, 1);
+      if (replay) return res.json(replay);
+      if (!carrier) await recordPaymentStats(payment, 1);
     } catch (err) {
       console.error('Payment statistics error:', err.name);
     }
@@ -389,6 +453,7 @@ router.post('/internet-full', authMiddleware, async (req, res) => {
     }
 
     return res.status(err.statusCode || 500).json({
+      ...(err.repeatId ? {repeatId:err.repeatId} : {}),
       message: err.statusCode ? err.message : 'حدث خطأ أثناء العملية',
     });
   } finally {
@@ -413,6 +478,7 @@ router.post('/adminPayInternet', async (req, res) => {
     } = req.body;
     const extra = normalizeExtra(bodyExtra, extraFields);
 
+    if (carrierFor(company)) return res.status(400).json({message:'استخدم شاشة تحويل الوحدات'});
     if (!landline || !company || !speed || !amount) {
       return res.status(400).json({ message: 'البيانات غير مكتملة' });
     }
@@ -538,6 +604,9 @@ router.post('/pay-selected', authMiddleware, async (req, res) => {
         .json({ message: 'لا توجد عناصر صالحة للإنشاء (landline مفقود)' });
     }
 
+    if (docsToCreate.some(doc => carrierFor(doc.company))) {
+      return res.status(400).json({message:'أرسل طلبات الوحدات من شاشة تحويل الوحدات لتأكيد كل رقم وتكلفته'});
+    }
     const blockedDirectTopUpDoc = docsToCreate.find((doc) =>
       isLegacyProWaveDirectTopUpPayment(doc)
     );

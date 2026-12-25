@@ -120,7 +120,7 @@ const startServer = async () => {
     });
     const topology = await mongoose.connection.db.admin().command({ hello: 1 });
     if (!topology.setName && topology.msg !== 'isdbgrid') throw new Error('MongoDB replica set is required for safe wallet transactions');
-    await Promise.all(['AlraghebCatalogSnapshot', 'AlraghebProductConfig', 'AlraghebPriceQuote', 'AlraghebTransaction', 'AlraghebConfigAudit', 'AlraghebPricingBatch', 'AlraghebPricingRule', 'AlraghebPricingRuleAudit', 'ProWaveProductConfig', 'ProWaveTransaction', 'ProWavePriceQuote', 'ProviderIntegrationSettings', 'ProviderIntegrationAudit', 'ProviderWorkerHealth', 'WalletAdjustment', 'UserActivity', 'UserOperation', 'MonitoringSettings', 'UserFollowUp']
+    await Promise.all(['Payment', 'AlraghebCatalogSnapshot', 'AlraghebProductConfig', 'AlraghebPriceQuote', 'AlraghebTransaction', 'AlraghebConfigAudit', 'AlraghebPricingBatch', 'AlraghebPricingRule', 'AlraghebPricingRuleAudit', 'ProWaveProductConfig', 'ProWaveTransaction', 'ProWavePriceQuote', 'ProviderIntegrationSettings', 'ProviderIntegrationAudit', 'ProviderWorkerHealth', 'WalletAdjustment', 'UserActivity', 'UserOperation', 'MonitoringSettings', 'UserFollowUp']
       .map((name) => require(`./models/${name}`).init()));
 
     server.listen(PORT, '0.0.0.0', () => {
@@ -136,6 +136,7 @@ const startServer = async () => {
       require('./services/userMonitoring.service').start();
 
       startPaymentWorker(io);
+      require('./workers/unitWorker').start(io);
 
     });
   } catch (err) {
